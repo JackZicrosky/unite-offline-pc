@@ -34,10 +34,11 @@ they are ahead, and bots get positions from the game itself instead of looking a
 
 Great, Veteran and Ultra were not measured on their own. Before the hidden help was removed, the rank made no difference at all: the same side won all seven control matches.
 
-**Team plays (experimental, off).** Bots of Great and above can plan together: objectives, stopping a score, helping, trading goals, the last two minutes. Against an equal team without it they lost 20 of 28 test
+**Team plays (experimental, off).** Bots of Great and above can plan together: objectives, stopping a score, helping, trading goals, the last two minutes. Against an equal team without it they lost 23 of 32 test
 matches, so it stays off until someone makes it better. `UN_AI_SKIP=5,6` leaves out single plays; see the reasons in the source.
 
-**Callouts** (the wheel on the minimap): attack, gather, retreat, defend and "on my way" are followed by teammates, more reliably the higher their rank.
+**Callouts** (the chat wheel: D-pad up, aim with the right stick, or the map): "Gather here!", "Retreat!", "Keep the pressure on!", "Now's our chance to score!", "Let's attack wild Pokémon!" and "Let's keep
+pushing until the end!" are followed by teammates, more reliably the higher their rank. In a test all four Master teammates ran across the map to the player. The game drops callouts sent too quickly.
 
 **Picks:** `ai-meta.txt` is a tier list (January 2025, the time of version 1.17.2) and a list of answers by role. Beginners ignore it, Masters follow it closely. Hidden enemy picks are never used:
 only a draft's visible picks, or your favourites from earlier matches.
