@@ -1,0 +1,17 @@
+# Which Pokemon strong bots like to pick. Edit it freely: it is read again at every match, nothing has to be built.
+# Numbers are Pokedex numbers of the first stage (4 is Charmander, so Charizard), the words after them are only for you.
+# Source of this list: a public tier list for January 2025 (the date this version of the game belongs to), see docs/AI.md.
+# How much a tier counts depends on the bot's rank: Beginner bots ignore it, Master bots follow it closely (still with some variety).
+S = 255 Blaziken, 113 Blissey, 764 Comfey, 491 Darkrai, 280 Gardevoir, 250 Ho-Oh, 8150 Mewtwo Y, 778 Mimikyu, 54 Psyduck, 79 Slowbro
+A = 37 Alolan Ninetales, 936 Armarouge, 7 Blastoise, 794 Buzzwole, 609 Chandelure, 35 Clefable, 92 Gengar, 471 Glaceon, 656 Greninja, 129 Gyarados, 653 Delphox, 557 Crustle, 196 Espeon, 131 Lapras, 720 Hoopa, 470 Leafeon, 7150 Mewtwo X, 700 Sylveon, 957 Tinkaton, 708 Trevenant, 197 Umbreon, 892 Urshifu, 25 Pikachu, 1 Venusaur, 888 Zacian, 570 Zoroark
+C = 183 Azumarill, 443 Garchomp, 820 Greedent, 122 Mr. Mime, 845 Cramorant
+D = 884 Duraludon
+# (everything else counts as B)
+
+# Answers to what the other team is known to play (draft picks everyone can see, or your favourites from earlier matches).
+# "two or more <role> there = roles that get picked more here". Roles: Attacker, AllRounder, Defender, Supporter, Speedster
+Attacker = Speedster, AllRounder
+Speedster = Defender, AllRounder, Supporter
+AllRounder = Attacker, Defender
+Defender = Attacker, AllRounder
+Supporter = Speedster, Attacker

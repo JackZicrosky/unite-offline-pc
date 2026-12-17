@@ -1,0 +1,47 @@
+"""Convert 1.17.2's tables to the server's JSON, using the game's own field numbers."""
+import sys, os; sys.path.insert(0, os.path.join(os.environ.get('UNITE_ROOT') or os.path.abspath(os.path.join(os.path.dirname(os.path.abspath(__file__)), '..')), 'tools')); import paths as _P
+import sys,re,json,struct,shutil,dataclasses
+from pathlib import Path
+S=Path(_P.R+'server/src'); O=Path(_P.S+'src/SpiritUnite.Core/Databin/Tables')
+sys.path.insert(0,str(S/'tools')); import convert_databins as c
+M={m[1]:{int(f[4]):(f[3],f[2].replace('SpiritUnite.',''),bool(f[1])) for f in re.finditer(r'^\s*(repeated )?(?:optional )?([\w.]+) (\w+) = (\d+)',m[2],re.M)} for m in re.finditer(r'^message (\w+) \{([^}]*)',open(S/c.DEFAULT_PROTO,encoding='utf8').read(),re.M)}; M.update({m:{int(n):f for n,f in v.items()} for m,v in json.load(open(_P.R+'tools/table-fields.json')).items()}); nz=lambda n:n.replace('_','').lower()
+def remap(msg,f):
+    b={nz(v[0]):(i,v) for i,v in M.get(msg,{}).items()}; r={}; lost=[]
+    for n,x in f.items():
+        g=b.get(nz(x.name))
+        if not g: lost.append(x.name); continue
+        r[g[0]]=c.Field(x.name,x.type if g[1][1] not in('int32','int64','string','uint32','uint64') else g[1][1] if (g[1][1]=='string')!=(x.type=='string') else x.type,x.repeated or g[1][2])
+    if lost: print('  ',msg,'has no',lost)
+    return r
+for d in(c.LUA_ONLY_FIELDS,c.SERVER_FIELD_SUBSETS,c.NESTED_MESSAGE_FIELDS):
+    for m in d: n=remap(m,d[m]); d[m].clear(); d[m].update(n)
+def fill(old,rows):      # fields the server insists on
+    if not old: return
+    for k in set.intersection(*(set(r) for r in old)):
+        z=next(r[k] for r in old); z=[] if isinstance(z,list) else False if isinstance(z,bool) else 0 if isinstance(z,(int,float)) else '0' if isinstance(z,str) and z.lstrip('-').isdigit() else ''
+        for r in rows: r.setdefault(k,z)
+    for k in {k for r in old for k in r if isinstance(r[k],list) and r[k] and isinstance(r[k][0],dict)}:
+        fill([x for r in old for x in r.get(k,[])],[x for r in rows for x in r.get(k,[])])
+P=c.read_proto_messages(S/c.DEFAULT_PROTO); I=Path(_P.R+'probe/tables'); done=kept=0
+for msg in dict.fromkeys(t.message for t in c.TABLES.values()):
+    rows=[];out=S/c.DEFAULT_OUTPUT/f'{msg}.json'; names=c.databins_of(msg)
+    if not all((I/f'{n}.bin').is_file() for n in names):
+        have=[n for n in names if (I/f'{n}.bin').is_file()]; print('not in 1.17.2, keeping the 1.26 rows:' if not have else 'partly there:',msg,names)
+        if not have: shutil.copy(O/out.name,out); kept+=1; continue
+        names=have
+    try:
+        for n in names:
+            t=c.TABLES[n]; 
+            if t.named_fields is None: t=dataclasses.replace(t)
+            fields=dict(c.fields_of(t,P))
+            for key,b in c.read_rows((I/f'{n}.bin').read_bytes()):
+                r=c.convert_row(b,fields,True); rows.append(c.keep_server_fields(t,r))
+        old=json.load(open(O/out.name,encoding='utf8')); done+=1
+        fill(old,rows)
+        if msg=='pbGlobal_Base':        # settings the server looks up that 1.17.2 does not have yet
+            k=next(t.key_field for t in c.TABLES.values() if t.message==msg) or next(x for x in old[0] if x.lower().endswith('id')); h={r.get(k) for r in rows}; rows+=[r for r in old if r.get(k) not in h]; print(msg,'key',k,len(rows))
+        c.write_rows(out,rows)
+        ok={k for r in old for k in r}; nk={k for r in rows for k in r}
+        if ok-nk: print(msg,len(rows),'rows (was',len(old),') missing fields:',sorted(ok-nk))
+    except (c.ConversionError,struct.error) as e: print('FAILED',msg,n,e)
+print(done,'converted',kept,'kept from 1.26')

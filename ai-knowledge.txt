@@ -1,0 +1,92 @@
+# What each AI rank knows and how well it plays. Change a number, start a new game, done: nothing has to be built.
+# Used when you play alone; with friends everyone has the built-in values. Wrong lines are ignored; a missing line keeps the built-in value. Distances: 1000 = 1 metre. Times: milliseconds.
+#
+# think      how often it looks at the whole match again
+# sight      how far away it reacts to fights, goals and objectives
+# miss       how often (percent) it overlooks a good move
+# slow       how much of the time (percent, in moments of 0.4 s) it hesitates: keeps running, but decides and attacks nothing
+# odds       0 = joins and defends without counting heads; above 0 = weighs both sides first
+# defend     1 = protects its goals     objective  1 = fights for objectives
+# trade      1 = scores elsewhere while the enemy team is busy with an objective
+# rotate     1 = moves to help even when a fight is even
+# finale     1 = knows the last two minutes: ahead it guards the pit, behind it contests
+# predict    how far ahead it expects an enemy to run
+# obey       how often (percent) it follows a callout when nothing more urgent is going on
+
+Beginner.think = 4000
+Beginner.sight = 14000
+Beginner.miss = 55
+Beginner.slow = 50
+Beginner.odds = 0
+Beginner.defend = 0
+Beginner.objective = 0
+Beginner.trade = 0
+Beginner.rotate = 0
+Beginner.finale = 0
+Beginner.predict = 0
+Beginner.obey = 60
+
+Great.think = 2800
+Great.sight = 20000
+Great.miss = 40
+Great.slow = 35
+Great.odds = 0
+Great.defend = 1
+Great.objective = 0
+Great.trade = 0
+Great.rotate = 0
+Great.finale = 0
+Great.predict = 0
+Great.obey = 75
+
+Expert.think = 1800
+Expert.sight = 28000
+Expert.miss = 28
+Expert.slow = 22
+Expert.odds = 220
+Expert.defend = 1
+Expert.objective = 1
+Expert.trade = 0
+Expert.rotate = 0
+Expert.finale = 0
+Expert.predict = 0
+Expert.obey = 85
+
+Veteran.think = 1200
+Veteran.sight = 38000
+Veteran.miss = 16
+Veteran.slow = 12
+Veteran.odds = 190
+Veteran.defend = 1
+Veteran.objective = 1
+Veteran.trade = 0
+Veteran.rotate = 1
+Veteran.finale = 1
+Veteran.predict = 0
+Veteran.obey = 92
+
+Ultra.think = 800
+Ultra.sight = 50000
+Ultra.miss = 8
+Ultra.slow = 5
+Ultra.odds = 170
+Ultra.defend = 1
+Ultra.objective = 1
+Ultra.trade = 1
+Ultra.rotate = 1
+Ultra.finale = 1
+Ultra.predict = 700
+Ultra.obey = 96
+
+Master.think = 500
+Master.sight = 70000
+Master.miss = 2
+Master.slow = 0
+Master.odds = 155
+Master.defend = 1
+Master.objective = 1
+Master.trade = 1
+Master.rotate = 1
+Master.finale = 1
+Master.predict = 1200
+Master.obey = 100

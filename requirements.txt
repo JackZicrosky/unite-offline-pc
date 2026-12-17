@@ -1,0 +1,5 @@
+numpy
+cryptography
+capstone
+pillow
+ninja

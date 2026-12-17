@@ -1,0 +1,1911 @@
+diff --git a/runtime/exe_tag.cpp b/runtime/exe_tag.cpp
+--- a/runtime/exe_tag.cpp
++++ b/runtime/exe_tag.cpp
+@@ -91,7 +91,7 @@ ExeTag read_tag() {
+             }
+         }
+     }
+-    snprintf(t.title, sizeof t.title, "Tears of the Kingdom");
++    snprintf(t.title, sizeof t.title, "Pok\u00e9mon Unite");
+     return t;
+ }
+ 
+@@ -122,7 +122,7 @@ extern "C" const char *totk_link_key(void) { return tag().tagged ? tag().key : n
+ extern "C" const char *totk_link_patches(void) { return tag().tagged && tag().has_patches ? tag().patches : nullptr; }
+ extern "C" const char *exe_tag_title(void) {
+     const char *t = tag().title;
+-    return t[0] ? t : "Tears of the Kingdom";
++    return t[0] ? t : "Pok\u00e9mon Unite";
+ }
+ 
+ extern "C" void exe_tag_check(void) {
+@@ -148,5 +148,5 @@ extern "C" void exe_tag_check(void) {
+                t.key, !t.has_patches ? "not recorded" : t.patches[0] ? t.patches : "none", pk.c_str(), pp.empty() ? "" : ", patches ",
+                pp.c_str(), pk.c_str());
+     fflush(stdout);
+-    snprintf(t.title, sizeof t.title, "Tears of the Kingdom - WRONG BUILD: exe key %s, package key %s", t.key, pk.c_str());
++    snprintf(t.title, sizeof t.title, "Pok\u00e9mon Unite - WRONG BUILD: exe key %s, package key %s", t.key, pk.c_str());
+ }
+diff --git a/runtime/exe_tag.h b/runtime/exe_tag.h
+--- a/runtime/exe_tag.h
++++ b/runtime/exe_tag.h
+@@ -13,7 +13,7 @@ const char *totk_link_patches(void);
+ // main(), early: logs the tag ('[build] linked against key ...') and compares it with player.txt's key= next to the
+ // exe; a mismatch logs '[build] WARNING' lines and changes exe_tag_title(). No player.txt (a dev boot): no compare.
+ void exe_tag_check(void);
+-// The window title: "Tears of the Kingdom", or with "- WRONG BUILD: exe key ..., package key ..." after a mismatch.
++// The window title: "Pok\u00e9mon Unite", or with "- WRONG BUILD: exe key ..., package key ..." after a mismatch.
+ const char *exe_tag_title(void);
+ #ifdef __cplusplus
+ }
+diff --git a/runtime/hle_audio.cpp b/runtime/hle_audio.cpp
+--- a/runtime/hle_audio.cpp
++++ b/runtime/hle_audio.cpp
+@@ -1728,6 +1728,20 @@ HLE_AS(audio_AcquireVoiceSlot, "_ZN2nn5audio16AcquireVoiceSlotEPNS0_19AudioRende
+                              (unsigned long long)c->x[6], (unsigned long long)c->x[7]);
+     c->x[0] = 1;
+ }
++HLE_AS(audio_AcquireVoiceSlot7, "_ZN2nn5audio16AcquireVoiceSlotEPNS0_19AudioRendererConfigEPNS0_9VoiceTypeEiiNS0_12SampleFormatEiPKvm") {
++    std::lock_guard<std::mutex> l(g_mtx);
++    Voice& v = g_voices[c->x[1]];
++    v = Voice{};
++    v.rate = (int)c->x[2] > 0 ? (int)c->x[2] : 48000;
++    v.nch = std::clamp((int)c->x[3], 1, kMaxVoiceCh);
++    v.fmt = (int)c->x[4]; v.prio = (int)c->x[5]; v.lr = c->x[30];
++    handle_set(c->x[1]);
++    if (v.fmt == 6 && c->x[6] && c->x[7] >= 32) memcpy(v.coef, (const void*)c->x[6], 32);
++    static std::atomic<int> logged{0};
++    if (logged++ < 8) printf("[audio] AcquireVoiceSlot %llx: %d Hz, %d ch, format %d, priority %d, param %llx+%llu\n", (unsigned long long)c->x[1], v.rate, v.nch, v.fmt, v.prio,
++                             (unsigned long long)c->x[6], (unsigned long long)c->x[7]);
++    c->x[0] = 1;
++}
+ HLE_AS(audio_ReleaseVoiceSlot, "_ZN2nn5audio16ReleaseVoiceSlotEPNS0_19AudioRendererConfigEPNS0_9VoiceTypeE") {
+     std::lock_guard<std::mutex> l(g_mtx);
+     static int n_rel = 0;
+diff --git a/runtime/hle_codec.cpp b/runtime/hle_codec.cpp
+--- a/runtime/hle_codec.cpp
++++ b/runtime/hle_codec.cpp
+@@ -18,6 +18,9 @@ std::atomic<u64> g_decoded{0}, g_errors{0};
+ u32 be32(const u8* p) { return (u32)p[0] << 24 | (u32)p[1] << 16 | (u32)p[2] << 8 | p[3]; }
+ // nn::codec::OpusResult values are unknown beyond 0 = success; any nonzero is a failure for the callers seen
+ constexpr u32 kOk = 0, kErrInvalid = 1, kErrShort = 6;
++// the SDK's own Finalize (reached through the class vtable) releases its service object: every entry is an empty game function
++u64 k_vt[8] = {0x7100533270, 0x7100533270, 0x7100533270, 0x7100533270, 0x7100533270, 0x7100533270, 0x7100533270, 0x7100533270};
++u64 k_service[2] = {(u64)k_vt, 0};
+ }  // namespace
+ 
+ HLE_AS(codec_GetOpusPacketSize, "_ZN2nn5codec17GetOpusPacketSizeEPKhm") {
+@@ -38,6 +41,8 @@ HLE_AS(codec_InitializeHardwareOpusDecoder, "_ZN2nn5codec29InitializeHardwareOpu
+     Dec& e = g_dec[c->x[0]];
+     if (e.d) opus_decoder_destroy(e.d);
+     e = Dec{d, rate, ch};
++    // the fields nn::codec::HardwareOpusDecoder's inline getters read: handle (non-zero), rate, channels
++    ((u64*)c->x[0])[0] = (u64)&k_service; ((u32*)c->x[0])[6] = (u32)rate; ((u32*)c->x[0])[7] = (u32)ch;
+     c->x[0] = kOk;
+ }
+ HLE_AS(codec_FinalizeHardwareOpusDecoder, "_ZN2nn5codec27FinalizeHardwareOpusDecoderEPNS0_23HardwareOpusDecoderTypeE") {
+@@ -76,3 +81,9 @@ HLE_AS(codec_DecodeOpusInterleavedWithHardware, "_ZN2nn5codec33DecodeOpusInterle
+     if (g_decoded++ == 0) printf("[opus] first packet: %u bytes -> %d samples/ch (%d ch)\n", len, frames, d.ch);
+     c->x[0] = kOk;
+ }
++
++HLE_AS(codec_GetHardwareOpusDecoderWorkBufferSize2, "_ZN2nn5codec36GetHardwareOpusDecoderWorkBufferSizeEii") { c->x[0] = 0x8000; }
++// the class's own Finalize calls into the service object: ours has none
++HLE_AS(codec_HardwareOpusDecoder_Finalize, "_ZN2nn5codec19HardwareOpusDecoder8FinalizeEv") {
++    c->x[0] += 8; u64 t = c->x[0]; hle_codec_FinalizeHardwareOpusDecoder(c); memset((void*)t, 0, 0x20);
++}
+diff --git a/runtime/hle_fs.cpp b/runtime/hle_fs.cpp
+--- a/runtime/hle_fs.cpp
++++ b/runtime/hle_fs.cpp
+@@ -111,6 +111,7 @@ extern "C" { volatile int g_title_stage = 0; }   // the title's stage (TitleScen
+ // setting stays off (its F10 row hidden, pc_settings.cpp), and the title's F2 / Minus toggle, the in-opening restart and
+ // their banners are off too (hle_hid.cpp, hle_osd.cpp)
+ extern "C" int skip_opening_works(void) {
++    if (true) return 0;   // (UNITE: the skip is TotK's)
+ #if defined(TOTK_GAME_VERSION) && TOTK_GAME_VERSION != 100
+     return 0;
+ #else
+@@ -2406,7 +2407,7 @@ static void fatal_box(const std::wstring& msg) {
+         if (pid == GetCurrentProcessId() && IsWindowVisible(w)) ShowWindow(w, SW_HIDE);
+         return TRUE;
+     }, 0);
+-    MessageBoxW(nullptr, msg.c_str(), L"TotK", MB_OK | MB_ICONERROR | MB_TOPMOST | MB_SETFOREGROUND);
++    if (!getenv("UN_OFFSCREEN")) MessageBoxW(nullptr, msg.c_str(), L"Pok\u00e9mon Unite", MB_OK | MB_ICONERROR | MB_TOPMOST | MB_SETFOREGROUND);
+ }
+ #endif
+ [[noreturn]] static void dump_lost(const RomSource* src) {
+@@ -2859,6 +2860,9 @@ HLE_AS(fs_MountSaveData, "_ZN2nn2fs13MountSaveDataEPKcRKNS_7account3UidE") { mou
+ HLE_AS(fs_MountSaveDataReadOnly, "_ZN2nn2fs21MountSaveDataReadOnlyEPKcNS_13ApplicationIdERKNS_7account3UidE") { mount((const char*)c->x[0], std::string(kUserDir) + "/save"); c->x[0] = 0; }
+ HLE_AS(fs_IsSaveDataExisting, "_ZN2nn2fs18IsSaveDataExistingENS_13ApplicationIdERKNS_7account3UidE") { c->x[0] = 1; }
+ HLE_AS(fs_MountTemporaryStorage, "_ZN2nn2fs21MountTemporaryStorageEPKc") { mount((const char*)c->x[0], std::string(kUserDir) + "/temp"); c->x[0] = 0; }
++HLE_AS(fs_MountCacheStorage1, "_ZN2nn2fs17MountCacheStorageEPKc") { mount((const char*)c->x[0], std::string(kUserDir) + "/cache0"); c->x[0] = 0; }   // UNITE
++// UNITE: the in-memory disk is a folder that is emptied at each mount
++HLE_AS(fs_MountRamDisk, "_ZN2nn2fs12MountRamDiskEPKcPvm") { std::string d = std::string(kUserDir) + "/ramdisk"; std::error_code e; std::filesystem::remove_all(d, e); std::filesystem::create_directories(d, e); mount((const char*)c->x[0], d); c->x[0] = 0; }
+ HLE_AS(fs_MountCacheStorage, "_ZN2nn2fs17MountCacheStorageEPKci") { mount((const char*)c->x[0], std::string(kUserDir) + "/cache" + std::to_string((int)c->x[1])); c->x[0] = 0; }
+ HLE_AS(fs_CreateCacheStorage, "_ZN2nn2fs18CreateCacheStorageEill") { c->x[0] = 0; }
+ HLE_AS(fs_DeleteCacheStorage, "_ZN2nn2fs18DeleteCacheStorageEi") { c->x[0] = 0; }
+diff --git a/runtime/hle_hid.cpp b/runtime/hle_hid.cpp
+--- a/runtime/hle_hid.cpp
++++ b/runtime/hle_hid.cpp
+@@ -967,7 +967,7 @@ static void hidpad_thread(int slot, std::wstring path, PadKind kind, bool bt, HA
+         }
+         pad->live = true;
+         u64 b = pad->buttons.load();
+-        if (b != last && b && nlog < 12) { nlog++; printf("[hid] slot %d buttons %llx (report %02x)\n", slot, (unsigned long long)b, rep[0]); }
++        if (b != last && nlog < 40) { nlog++; printf("[hid] slot %d buttons %llx (report %02x)\n", slot, (unsigned long long)b, rep[0]); }
+         last = b;
+     }
+     printf("[hid] slot %d disconnected (%lu)\n", slot, GetLastError());
+@@ -2545,13 +2545,11 @@ static const char* const kMenuBtnN[] = {"Same as the game", "Printed A accepts,
+                                         "Switch layout (right accepts, bottom goes back)", nullptr};
+ #define KM "Keyboard and mouse"
+ static const pc_setting k_ctl_rows[] = {
+-    {"controls.keyboard_layout", "Controls", KM, "Keyboard layout", "For the console scheme, and with the PC scheme for "
+-     "the world while Gameplay keys is Console (menus use the PC keys). Classic: Space jump, Shift sprint, E interact, F attack, "
+-     "WASD, arrows camera. PC: E interact, Shift sprint, Space jump, left mouse attack, right mouse bow, Q target, F "
+-     "abilities. Custom: the PC keys changed by the bindings below.", "pc", kCtlLayoutV, kCtlLayoutN, 0, 0, 0, 0,
++    {"controls.keyboard_layout", "Controls", KM, "Keyboard layout", "Which key presses which Switch button. Custom: "
++     "the PC keys changed by the bindings below.", "pc", kCtlLayoutV, kCtlLayoutN, 0, 0, 0, 0,
+      "TOTK_KEYBOARD_LAYOUT", nullptr, ap_layout, nullptr},
+     {"controls.key_min_hold_ms", "Controls", KM, "Minimum movement key press", "Milliseconds a quick tap of a movement "
+-     "key (WASD) keeps Link moving, so he takes a step instead of sliding with his legs still. 0 = off (a tap as short as "
++     "key (WASD) keeps you moving, so your Pokémon takes a step instead of sliding with his legs still. 0 = off (a tap as short as "
+      "the key press).", "150", nullptr, nullptr, 0.0f, 250.0f, 10.0f, 0, "TOTK_KEY_MIN_HOLD_MS", nullptr, ap_key_hold, nullptr},
+     {"controls.sprint_toggle", "Controls", KM, "Sprint toggle", "A press of the sprint key starts sprinting and the next "
+      "one stops it; it also stops when Link stops moving or a menu opens. Off: hold it, as on the Switch.", "", kCtlOffV,
+@@ -2619,7 +2617,7 @@ static const pc_setting k_ctl_rows[] = {
+      "pad's own, 2 = twice as far.", "1", nullptr, nullptr, 0.25f, 3.0f, 0.05f, 0, "TOTK_GYRO_SCALE", nullptr,
+      ap_gyro_scale, nullptr},
+     {"controls.deadzone_left", "Controls", "Pad", "Left stick dead zone", "How far the left stick must move before it "
+-     "counts, in percent of its travel. Raise it if Link moves with the stick at rest (a worn stick); lower it for finer "
++     "counts, in percent of its travel. Raise it if you move with the stick at rest (a worn stick); lower it for finer "
+      "small steps. 0 = the pad's own (Xbox 24, PlayStation 15, Switch 12).", "0", nullptr, nullptr, 0.0f, 50.0f, 1.0f,
+      0, "TOTK_STICK_DEADZONE_L", nullptr, ap_dead_zone_l, nullptr, dead_zone_format_l},
+     {"controls.deadzone_right", "Controls", "Pad", "Right stick dead zone", "How far the right stick must move before it "
+@@ -2649,12 +2647,12 @@ static const pc_setting k_ctl_rows[] = {
+ #define KBM_ROW(key, label, act) {"controls.kbm." key, "Controls", "Key bindings", label, "Up to 4 keys or mouse buttons. "  \
+      "Editing one switches the layout to Custom; empty = the PC layout's.", "", nullptr, nullptr, 0, 0, 0, PC_SET_KEYS,  \
+      "TOTK_KBM_" #act, nullptr, ap_kbm_##act, nullptr}
+-    KBM_ROW("a", "A (interact)", A), KBM_ROW("b", "B (sprint / back)", B), KBM_ROW("x", "X (jump)", X),
+-    KBM_ROW("y", "Y (attack)", Y), KBM_ROW("lstick", "Left stick click (crouch)", LSTICK),
+-    KBM_ROW("rstick", "Right stick click (look)", RSTICK), KBM_ROW("l", "L (abilities)", L), KBM_ROW("r", "R (throw)", R),
+-    KBM_ROW("zl", "ZL (target / shield)", ZL), KBM_ROW("zr", "ZR (bow)", ZR), KBM_ROW("plus", "+ (menu)", PLUS),
+-    KBM_ROW("minus", "- (map)", MINUS), KBM_ROW("dpad_left", "D-pad left (shields)", DPAD_LEFT),
+-    KBM_ROW("dpad_up", "D-pad up (items)", DPAD_UP), KBM_ROW("dpad_right", "D-pad right (weapons)", DPAD_RIGHT),
++    KBM_ROW("a", "A", A), KBM_ROW("b", "B", B), KBM_ROW("x", "X", X),
++    KBM_ROW("y", "Y", Y), KBM_ROW("lstick", "Left stick click", LSTICK),
++    KBM_ROW("rstick", "Right stick click", RSTICK), KBM_ROW("l", "L", L), KBM_ROW("r", "R", R),
++    KBM_ROW("zl", "ZL", ZL), KBM_ROW("zr", "ZR", ZR), KBM_ROW("plus", "+", PLUS),
++    KBM_ROW("minus", "-", MINUS), KBM_ROW("dpad_left", "D-pad left", DPAD_LEFT),
++    KBM_ROW("dpad_up", "D-pad up", DPAD_UP), KBM_ROW("dpad_right", "D-pad right", DPAD_RIGHT),
+     KBM_ROW("dpad_down", "D-pad down", DPAD_DOWN), KBM_ROW("move_left", "Move left", MOVE_LEFT),
+     KBM_ROW("move_up", "Move forward", MOVE_UP), KBM_ROW("move_right", "Move right", MOVE_RIGHT),
+     KBM_ROW("move_down", "Move back", MOVE_DOWN), KBM_ROW("camera_left", "Camera left", CAMERA_LEFT),
+@@ -2665,12 +2663,12 @@ static const pc_setting k_ctl_rows[] = {
+      "A = the right face button (Xbox B, PlayStation Circle), B = bottom (Xbox A, Cross), X = top (Xbox Y, Triangle), "     \
+      "Y = left (Xbox X, Square). Empty = its own button; None = unbound.", "", nullptr, nullptr, 0, 0, 0, PC_SET_PAD,       \
+      "TOTK_PADBIND_" #act, nullptr, ap_pad_##act, nullptr}
+-    PAD_ROW("a", "A (interact)", A), PAD_ROW("b", "B (sprint / back)", B), PAD_ROW("x", "X (jump)", X),
+-    PAD_ROW("y", "Y (attack)", Y), PAD_ROW("lstick", "Left stick click (crouch)", LSTICK),
+-    PAD_ROW("rstick", "Right stick click (look)", RSTICK), PAD_ROW("l", "L (abilities)", L), PAD_ROW("r", "R (throw)", R),
+-    PAD_ROW("zl", "ZL (target / shield)", ZL), PAD_ROW("zr", "ZR (bow)", ZR), PAD_ROW("plus", "+ (menu)", PLUS),
+-    PAD_ROW("minus", "- (map)", MINUS), PAD_ROW("dpad_left", "D-pad left (shields)", DPAD_LEFT),
+-    PAD_ROW("dpad_up", "D-pad up (items)", DPAD_UP), PAD_ROW("dpad_right", "D-pad right (weapons)", DPAD_RIGHT),
++    PAD_ROW("a", "A", A), PAD_ROW("b", "B", B), PAD_ROW("x", "X", X),
++    PAD_ROW("y", "Y", Y), PAD_ROW("lstick", "Left stick click", LSTICK),
++    PAD_ROW("rstick", "Right stick click", RSTICK), PAD_ROW("l", "L", L), PAD_ROW("r", "R", R),
++    PAD_ROW("zl", "ZL", ZL), PAD_ROW("zr", "ZR", ZR), PAD_ROW("plus", "+", PLUS),
++    PAD_ROW("minus", "-", MINUS), PAD_ROW("dpad_left", "D-pad left", DPAD_LEFT),
++    PAD_ROW("dpad_up", "D-pad up", DPAD_UP), PAD_ROW("dpad_right", "D-pad right", DPAD_RIGHT),
+     PAD_ROW("dpad_down", "D-pad down", DPAD_DOWN),
+ #undef PAD_ROW
+ };
+@@ -2790,6 +2788,7 @@ static void ctl_apply(CtlState& s, const char* line, double now) {
+         double x = fmax(-1.0, fmin(1.0, v1)), y = fmax(-1.0, fmin(1.0, v2));
+         s.sx[k] = (s32)lrint(x * 32767); s.sy[k] = (s32)lrint(y * 32767); s.stick[k] = s.sx[k] || s.sy[k];
+     } else if (!strcmp(cmd, "dump") && n == 1) { g_debug_frame_request = 1; }
++    else if (!strcmp(cmd, "speed") && n >= 2) { extern void unite_speed(double); unite_speed(atof(arg)); }
+     else if (!strncmp(cmd, "bind", 4) || !strcmp(cmd, "capture")) ok = pc_bind_ctl(line);   // (pc_input.cpp)
+     else if (!strcmp(cmd, "glyphmap") && n == 1) {   // 4.15: each button character's gameplay-set code point and the
+         // current set's control glyph name, one line (the diagram's answer, checkable without the panes)
+@@ -3753,6 +3752,7 @@ static void jump_option_poll(Ctx* c) {
+                 s[i].buttons = (s[i].buttons & ~(1ull << 20 | 1ull << 22)) |                        \
+                                (u64)(s[i].rx < -16383) << 20 | (u64)(s[i].rx > 16383) << 22;          \
+         }                                                                                           \
++    c->x[0] = (u64)(n > 0 ? n : 0);   /* how many states: UNITE reads it */ \
+     }
+ NPAD_STATES(hid_GetNpadStatesFullKey, "_ZN2nn3hid13GetNpadStatesEPNS0_16NpadFullKeyStateEiRKj", StyleFullKey)
+ NPAD_STATES(hid_GetNpadStatesJoyDual, "_ZN2nn3hid13GetNpadStatesEPNS0_16NpadJoyDualStateEiRKj", StyleJoyDual)
+diff --git a/runtime/hle_libc.cpp b/runtime/hle_libc.cpp
+--- a/runtime/hle_libc.cpp
++++ b/runtime/hle_libc.cpp
+@@ -57,6 +57,7 @@ HLE(__cxa_deleted_virtual) { rt_trap(c, c->x[30], "__cxa_deleted_virtual"); }
+ HLE(abort) { rt_trap(c, c->x[30], "guest abort()"); }
+ HLE(exit)  { fprintf(stderr, "[rt] guest exit(%d)\n", (int)c->x[0]); fflush(stdout); fflush(stderr); _Exit((int)c->x[0]); }
+ static thread_local int t_errno;
++int* guest_errno() { return &t_errno; }   // UNITE
+ HLE(__errno_location) { c->x[0] = (u64)&t_errno; }
+ HLE(__udivti3) {
+     u128 a = ((u128)c->x[1] << 64) | c->x[0], b = ((u128)c->x[3] << 64) | c->x[2], q = a / b;
+@@ -100,7 +101,8 @@ HLE_AS(sj, "setjmp") {
+     c->x[0] = 0;
+ }
+ HLE_AS(sj_, "_setjmp") { hle_sj(c); }
+-HLE_AS(lj, "longjmp") { rt_trap(c, c->x[30], "longjmp (error path in sdk code; not supported yet)"); }
++void un_longjmp(Ctx* c);   // unite_eh.cpp
++HLE_AS(lj, "longjmp") { un_longjmp(c); }
+ HLE_AS(lj_, "_longjmp") { hle_lj(c); }
+ 
+ #if !NXR_GAME_TOTK
+diff --git a/runtime/hle_movie.cpp b/runtime/hle_movie.cpp
+--- a/runtime/hle_movie.cpp
++++ b/runtime/hle_movie.cpp
+@@ -125,7 +125,7 @@ static movie_host::Vp9Dec* g_parked;
+ static int g_park_w, g_park_h, g_want_w, g_want_h;   // (the parked decoder's size; the size asked for last)
+ static bool g_park_busy, g_park_failed;
+ static bool park_on() {
+-    static const bool on = !(getenv("TOTK_MOVIE_PARK") && !strcmp(getenv("TOTK_MOVIE_PARK"), "0"));
++    static const bool on = getenv("TOTK_MOVIE_PARK") && !strcmp(getenv("TOTK_MOVIE_PARK"), "1");   // (UNITE has no VP9 video)
+     return on;
+ }
+ static void park_decoder(int w, int h) {
+@@ -221,7 +221,7 @@ static void x_track_config(Ctx* c) {    // GetTrackConfiguration(int, MediaData*
+     if (i < 0 || i >= (int)e->wm.tracks.size() || !m) { c->x[0] = kErr; return; }
+     const movie_host::Track& t = e->wm.tracks[i];
+     std::string mime = t.codec == "V_VP9" ? "video/x-vnd.on2.vp9" : t.codec == "V_VP8" ? "video/x-vnd.on2.vp8" :
+-                       t.codec == "V_MPEG4/ISO/AVC" ? "video/avc" : t.codec == "A_OPUS" ? "audio/opus" : t.codec == "A_VORBIS" ? "audio/vorbis" : "application/octet-stream";
++                       t.codec == "V_MPEG4/ISO/AVC" ? "video/avc" : t.codec == "A_AAC" ? "audio/mp4a-latm" : t.codec == "A_OPUS" ? "audio/opus" : t.codec == "A_VORBIS" ? "audio/vorbis" : "application/octet-stream";
+     m->str("mime", mime);
+     s64 dur = (s64)(e->wm.duration * e->wm.timescale / 1000.0);
+     m->i64("durationUs", dur);
+@@ -258,8 +258,9 @@ static void x_read(Ctx* c) {            // Read(Buffer*)
+     if (e->cur >= e->wm.samples.size()) { b->offset = 0; b->size = 0; c->x[0] = kEos; return; }
+     const auto& s = e->wm.samples[e->cur];
+     if (!b->base || s.size > b->capacity) { MLOG("[movie] Read: sample %zu (%u bytes) does not fit buffer %llx cap %llu\n", e->cur, s.size, (unsigned long long)b->base, (unsigned long long)b->capacity); c->x[0] = kErr; return; }
+-    memcpy((void*)b->base, e->wm.d + s.off, s.size);
+-    b->offset = 0; b->size = (s32)s.size;
++    const u32 rd = e->wm.read_sample(s, (u8*)b->base, b->capacity);
++    if (!rd) { c->x[0] = kErr; return; }
++    b->offset = 0; b->size = (s32)rd;
+     e->reads++;
+     c->x[0] = kOk;
+ }
+@@ -298,7 +299,7 @@ constexpr u32 kInCap = 4 << 20;
+ struct Dec {
+     int type = 0, fmt = 0, mode = 0;
+     u64 ev_in = 0, ev_out = 0, ev_fmt = 0, ev_err = 0;
+-    int w = 0, h = 0;
++    int w = 0, h = 0; bool h264 = false, aac = false; int rate = 0, ch = 0;
+     std::mutex m; std::condition_variable cv;
+     enum { FREE, OWNED, QUEUED } in_state[kIn] = {};
+     u8* in_mem[kIn] = {};
+@@ -316,7 +317,39 @@ struct Dec {
+     ~Dec() { stop(); for (int i = 0; i < kIn; i++) VirtualFree(in_mem[i], 0, MEM_RELEASE); }
+     int free_in() const { int n = 0; for (int i = 0; i < kIn; i++) n += in_state[i] == FREE; return n; }
+ 
++    size_t out_bytes() const { return aac ? (size_t)8192 * ch : (size_t)w * h * 3 / 2; }
++    bool put(const u8* p, size_t n, s64 pts, u32 flags) {   // wait for a free output slot, then publish
++        std::unique_lock<std::mutex> l(m); int slot = -1;
++        cv.wait(l, [&] { if (quit) return true; for (int i = 0; i < kOut; i++) if (out_state[i] == OFREE) { slot = i; return true; } return false; });
++        if (quit || slot < 0) return false;
++        out_frame[slot].assign(p, p + n); out_pts[slot] = pts; out_flags[slot] = flags; out_state[slot] = OFILLED; ready.push_back(slot);
++        if (n) frames++;
++        const bool first = n && !fmt_sent; if (n) fmt_sent = true;
++        l.unlock();
++        if (first && ev_fmt) hle_sysevent_signal(ev_fmt);
++        if (ev_out) hle_sysevent_signal(ev_out);
++        return true;
++    }
++    void run_aac() {   // AAC -> PCM16; with no decoder the sound ends at once
++        CoInitializeEx(nullptr, COINIT_MULTITHREADED);
++        movie_host::MftAacDec ad; char err[200] = ""; const bool ok = ad.open(rate, ch, {}, err, sizeof err);
++        MLOG("[movie] AAC decoder %d Hz %d ch: %s\n", rate, ch, ok ? "ok" : err);
++        auto emit = [&](const u8* p, size_t n, s64 pts) { put(p, n, pts, 0); };
++        for (;;) {
++            Pkt p;
++            { std::unique_lock<std::mutex> l(m); cv.wait(l, [&] { return quit || !pkts.empty(); }); if (quit) break; p = pkts.front(); pkts.pop_front(); }
++            if (ok && p.size && !ad.decode(in_mem[p.idx] + p.off, p.size, p.pts, emit)) MLOG("[movie] AAC decode error at input %llu\n", (unsigned long long)inputs);
++            inputs++;
++            const bool eos = (p.flags & 4) != 0 || !ok; bool send = false;
++            if (eos && ok) ad.drain(emit);
++            { std::lock_guard<std::mutex> l(m); in_state[p.idx] = FREE; if (eos && !eos_out) send = eos_out = true; }
++            if (ev_in) hle_sysevent_signal(ev_in);
++            if (send) { MLOG("[movie] AAC end: %llu blocks from %llu inputs\n", (unsigned long long)frames, (unsigned long long)inputs); if (!put(nullptr, 0, 0, 4)) break; }
++        }
++        ad.close(); CoUninitialize();
++    }
+     void run() {
++        if (aac) { run_aac(); return; }
+ #ifdef _WIN32
+         CoInitializeEx(nullptr, COINIT_MULTITHREADED);
+ #endif
+@@ -325,14 +358,14 @@ struct Dec {
+         std::unique_ptr<movie_host::Vp9Dec> vdp(take_parked(w, h));   // (a parked decoder: no open on the movie's start)
+         const bool parked = vdp != nullptr;
+         if (!vdp) vdp.reset(new movie_host::Vp9Dec);
+-        movie_host::Vp9Dec& vd = *vdp;
++        movie_host::Vp9Dec& vd = *vdp; vd.h264 = h264;
+         bool ok = parked || vd.open(w, h, err, sizeof err);
+ #else
+         const bool parked = false;
+         movie_host::Vp9Dec vd;
+         bool ok = vd.open(w, h, err, sizeof err);
+ #endif
+-        MLOG("[movie] decoder thread: %s %dx%d%s%s%s\n", ok ? vd.name : "VP9 decoder FAILED", w, h, ok ? "" : ": ", ok ? "" : err,
++        MLOG("[movie] decoder thread: %s %dx%d%s%s%s\n", ok ? vd.name : "video decoder FAILED", w, h, ok ? "" : ": ", ok ? "" : err,
+              parked ? " (parked)" : "");
+         // No decoder at all: the movie ends at once, as a one-frame black movie (format event, one frame, end of stream on
+         // the first input). Issues #22 / #25 (v0.1.7, no VP9 MFT): the error event and an end of stream with no frame
+@@ -403,7 +436,7 @@ struct Dec {
+     }
+     void start() {
+         { std::lock_guard<std::mutex> l(m); if (started) return; started = true; quit = false; }
+-        g_playing++;
++        if (!aac) g_playing++;
+         th = std::thread([this] { run(); });
+         if (ev_in) hle_sysevent_signal(ev_in);
+     }
+@@ -413,7 +446,7 @@ struct Dec {
+         if (th.joinable()) th.join();
+         std::lock_guard<std::mutex> l(m);
+         started = false;
+-        g_playing--;
++        if (!aac) g_playing--;
+     }
+     void clear() {                         // flush: drop queued input and decoded output
+         std::lock_guard<std::mutex> l(m);
+@@ -438,6 +471,12 @@ static void d_configure(Ctx* c) {
+     if (m) {
+         auto it = m->kv.find("width"); if (it != m->kv.end()) d->w = (int)it->second.i;
+         it = m->kv.find("height"); if (it != m->kv.end()) d->h = (int)it->second.i;
++        it = m->kv.find("mime"); if (it != m->kv.end()) { d->h264 = it->second.s == "video/avc"; d->aac = it->second.s == "audio/mp4a-latm"; MLOG("[movie] Decoder mime %s\n", it->second.s.c_str()); }
++    }
++    if (m && d->aac) {
++        auto it = m->kv.find("sample-rate"); if (it != m->kv.end()) d->rate = (int)it->second.i;
++        it = m->kv.find("channel-count"); if (it != m->kv.end()) d->ch = (int)it->second.i;
++        MLOG("[movie] Decoder::Configure AAC %d Hz %d ch\n", d->rate, d->ch); c->x[0] = d->rate > 0 && d->ch > 0 && d->ch <= 8 ? kOk : kErr; return;
+     }
+     MLOG("[movie] Decoder::Configure %dx%d (type %d, output format %d, mode %d)\n", d->w, d->h, d->type, d->fmt, d->mode);
+     c->x[0] = d->w > 0 && d->h > 0 ? kOk : kErr;
+@@ -448,6 +487,7 @@ static void d_events(Ctx* c) {          // RegisterClientEvents(DecoderEvents*):
+     c->x[0] = kOk;
+ }
+ static void fill_format(Dec* d, MD* m) {
++    if (d->aac) { m->str("mime", "audio/raw"); m->i32("sample-rate", d->rate); m->i32("channel-count", d->ch); return; }
+     m->str("mime", "video/raw"); m->i32("width", d->w); m->i32("height", d->h); m->i32("stride", d->w); m->i32("slice-height", d->h);
+     m->i32("color-format", 21 /* YUV420SemiPlanar */); m->rect("crop", 0, 0, d->w - 1, d->h - 1);
+ }
+@@ -526,6 +566,7 @@ static void d_acquire_out(Ctx* c) {     // AcquireOutputBufferIndex(int* index,
+     // (a frame the game takes counts as video playing: hle_vi.cpp paces at the video's rate while they come. The game
+     // uploads the NV12 planes itself, so textures.c's renderer_upload_rgba never saw this player's frames and the
+     // pace never started)
++    if (d->aac) { c->x[0] = kOk; return; }
+     if (!(d->out_flags[s] & 4)) renderer_note_video_frame();
+     if (!(d->out_flags[s] & 4)) {
+         int64_t t = now_ms();
+@@ -557,7 +598,7 @@ static void d_get_out(Ctx* c) { get_out(c, false); }
+ static void d_get_out_md(Ctx* c) { get_out(c, true); }
+ static void d_out_size(Ctx* c) {        // GetOutputBufferSize(int*, int*)
+     Dec* d = dec(c);
+-    if (c->x[1]) *(s32*)c->x[1] = d->w * d->h * 3 / 2;
++    if (c->x[1]) *(s32*)c->x[1] = (s32)d->out_bytes();
+     if (c->x[2]) *(s32*)c->x[2] = kOut;
+     c->x[0] = kOk;
+ }
+@@ -680,3 +721,17 @@ HLE_AS(movie_BufferSetData, "_ZN5movie6Buffer18SetDataAndCapacityEPvm") {
+     mv::GBuffer* b = (mv::GBuffer*)c->x[0]; b->owns = 0; b->base = c->x[1]; b->capacity = c->x[2];
+ }
+ HLE_AS(movie_BufferSetRange, "_ZN5movie6Buffer8SetRangeEii") { mv::GBuffer* b = (mv::GBuffer*)c->x[0]; b->offset = (s32)c->x[1]; b->size = (s32)c->x[2]; }
++
++// UNITE calls the Extractor's methods by name (TotK only through the vtable)
++HLE_AS(movie_ExtractorD1, "_ZN5movie9ExtractorD1Ev") { mv::x_dtor(c); }
++HLE_AS(movie_ExtractorSetDataSource, "_ZN5movie9Extractor13SetDataSourceEPKc") { mv::x_set_source(c); }
++HLE_AS(movie_ExtractorGetTrackCount, "_ZN5movie9Extractor13GetTrackCountEPi") { mv::x_track_count(c); }
++HLE_AS(movie_ExtractorGetTrackConfiguration, "_ZN5movie9Extractor21GetTrackConfigurationEiPNS_9MediaDataE") { mv::x_track_config(c); }
++HLE_AS(movie_SetCoreMask, "_ZN5movie11SetCoreMaskEm") { c->x[0] = 0; }
++HLE_AS(movie_BufferData, "_ZNK5movie6Buffer4DataEv") { const mv::GBuffer* b = (const mv::GBuffer*)c->x[0]; c->x[0] = b->data ? b->data : b->base; }
++HLE_AS(movie_MediaDataFindInt64, "_ZNK5movie9MediaData9FindInt64EPKcPl") {
++    mv::MD* m = *(mv::MD**)c->x[0]; const char* k = (const char*)c->x[1]; u64 out = c->x[2]; c->x[0] = 0;
++    if (!m) return;
++    auto it = m->kv.find(k); if (it == m->kv.end() || it->second.kind != 2) return;
++    *(s64*)out = it->second.i; c->x[0] = 1;
++}
+diff --git a/runtime/hle_os_mem.cpp b/runtime/hle_os_mem.cpp
+--- a/runtime/hle_os_mem.cpp
++++ b/runtime/hle_os_mem.cpp
+@@ -740,9 +740,10 @@ static void sa_init(Ctx* c, u64 size) {
+     StdAlloc* s = new StdAlloc{ kMagic, size, {0} };
+     *(StdAlloc**)c->x[0] = s; ((u64*)c->x[0])[1] = kMagic;
+ }
++#include "unite_arena.h"
+ static u64 blk_alloc(StdAlloc* s, u64 size, u64 align) {
+     if (align < 16) align = 16;
+-    u8* raw = (u8*)malloc(size + align + 16);
++    u8* raw = (u8*)unite_arena::alloc(size + align + 16);
+     if (!raw) return 0;
+     u64 p = ((u64)raw + 16 + align - 1) & ~(align - 1);
+     ((u64*)p)[-2] = size; ((u64*)p)[-1] = p - (u64)raw;
+@@ -752,7 +753,7 @@ static u64 blk_alloc(StdAlloc* s, u64 size, u64 align) {
+ static void blk_free(StdAlloc* s, u64 p) {
+     if (!p) return;
+     s->used -= ((u64*)p)[-2];
+-    free((u8*)p - ((u64*)p)[-1]);
++    unite_arena::release((u8*)p - ((u64*)p)[-1]);
+ }
+ HLE_AS(sa_ctor, "_ZN2nn3mem17StandardAllocatorC1Ev") { memset((void*)c->x[0], 0, 16); }
+ HLE_AS(sa_ctor2, "_ZN2nn3mem17StandardAllocatorC1EPvm") { sa_init(c, c->x[2]); }
+diff --git a/runtime/hle_os_thread.cpp b/runtime/hle_os_thread.cpp
+--- a/runtime/hle_os_thread.cpp
++++ b/runtime/hle_os_thread.cpp
+@@ -101,6 +101,7 @@ struct HThread {
+     u64 name_ptr = 0;   // SetThreadNamePointer's (GetThreadNamePointer returns it; the SDK keeps the pointer, not a copy)
+ #endif
+     u32 fpcr = 0;   // the creator's FPCR at CreateThread (TOTK_FPCR=1: the new thread starts with it)
++    Ctx* cx = nullptr; u64 host_hi = 0; HANDLE sh = nullptr; std::atomic<int> susp{0}; u64 gc_host_len = 0; CONTEXT hc{};   // SuspendThread / GetThreadContext (unite_threads.inc)
+     bool prio_ours = false;   // (MainThread's prio is our guess, not the game's: core_model_apply)
+ };
+ static Registry<HThread> g_threads;
+@@ -129,6 +130,12 @@ extern "C" void os_crash_thread_stack(u64* lo, u64* hi) {
+     *lo = t && t->stack_size ? t->stack : 0;
+     *hi = t && t->stack_size ? t->stack + t->stack_size : 0;
+ }
++// nn::os::ThreadType fields UNITE's garbage collector reads inline: stack +0x50, its size +0x58, thread id +0x1b0 (0 = its free slot)
++static void thread_fields(HThread* t) {
++    *(u64*)(t->type + 0x50) = t->stack; *(u64*)(t->type + 0x58) = t->stack_size;
++    *(u64*)(t->type + 0x1b0) = g_thread_ids.fetch_add(1);
++}
++static void thread_host(HThread* t, Ctx* c) { ULONG_PTR lo, hi; GetCurrentThreadStackLimits(&lo, &hi); t->host_hi = hi; t->cx = c; }
+ static void core_model_apply(HThread* t);   // (TOTK_CORE_MODEL=switch, below)
+ void os_register_main_thread(Ctx* c, u64 stack_lo, u64 stack_size) {
+     u64 tt = (u64)_aligned_malloc(0x200, 16); memset((void*)tt, 0, 0x200);   // guest-visible nn::os::ThreadType
+@@ -136,7 +143,7 @@ void os_register_main_thread(Ctx* c, u64 stack_lo, u64 stack_size) {
+     t->type = tt; t->stack = stack_lo; t->stack_size = stack_size; t->prio = 28; t->name = "MainThread";
+     t->h = GetCurrentThread(); t->tid = GetCurrentThreadId();
+     g_main_tid.store((unsigned long)GetCurrentThreadId());
+-    t_self = t;
++    t_self = t; thread_fields(t); thread_host(t, c);
+     t->prio_ours = true;
+     core_model_apply(t);   // (rt_main's boot thread, started after cpu_place_init)
+     (void)c;
+@@ -174,6 +181,8 @@ static void core_model_apply(HThread* t) {
+     (void)t;
+ #endif
+ }
++// nn::os::ThreadType::_state (+0x40), read inline by guest code (Wwise): 0 none, 1 created, 3 started, 4 ended
++static void thread_state(const HThread* t, u8 v) { if (t->type) *(volatile u8*)(t->type + 0x40) = v; }
+ static DWORD WINAPI thread_entry(LPVOID p) {
+     HThread* t = (HThread*)p; t_self = t;
+ #ifndef _WIN32
+@@ -182,7 +191,7 @@ static DWORD WINAPI thread_entry(LPVOID p) {
+     core_model_apply(t);
+ #endif
+     Ctx* c = rt_new_ctx(t->stack + t->stack_size, nullptr, nullptr);
+-    rt_bind_thread(c);
++    rt_bind_thread(c); thread_host(t, c);
+     if (rt_fpcr_mxcsr()) { c->fpcr = t->fpcr; rt_fpcr_apply(c->fpcr); }
+     if (!t->name.empty()) {
+         std::wstring w(t->name.begin(), t->name.end());
+@@ -192,6 +201,7 @@ static DWORD WINAPI thread_entry(LPVOID p) {
+     call_ind(c, t->fn);
+     for (int i = 0; i < kTlsSlots; i++)                     // TLS destructors
+         if (g_tls_dtor[i] && t_tls[i]) { u64 v = t_tls[i]; t_tls[i] = 0; c->x[0] = v; c->x[30] = 0; call_ind(c, g_tls_dtor[i]); }
++    thread_state(t, 4);
+     rt_unbind_thread();
+     return 0;
+ }
+@@ -199,12 +209,13 @@ static DWORD WINAPI thread_entry(LPVOID p) {
+ HLE_AS(os_CreateThread, "_ZN2nn2os12CreateThreadEPNS0_10ThreadTypeEPFvPvES3_S3_mi") {
+     HThread* t = g_threads.reset(c->x[0]);
+     t->type = c->x[0]; t->fn = c->x[1]; t->arg = c->x[2]; t->stack = c->x[3]; t->stack_size = c->x[4]; t->prio = (int)c->x[5];
+-    t->fpcr = c->fpcr;
++    t->fpcr = c->fpcr; thread_state(t, 1); thread_fields(t);
+     printf("[os] CreateThread %llx fn=%llx stack=%llx+%llx prio=%d\n", t->type, t->fn, t->stack, t->stack_size, t->prio);
+     c->x[0] = 0;
+ }
+ HLE_AS(os_StartThread, "_ZN2nn2os11StartThreadEPNS0_10ThreadTypeE") {
+     HThread* t = g_threads.get(c->x[0]);
++    thread_state(t, 3);
+     t->h = CreateThread(nullptr, 256ull << 20, thread_entry, t, STACK_SIZE_PARAM_IS_A_RESERVATION, &t->tid);
+     if (!t->h) rt_trap(c, c->x[30], "StartThread: CreateThread failed");
+ }
+@@ -215,6 +226,7 @@ HLE_AS(os_WaitThread, "_ZN2nn2os10WaitThreadEPNS0_10ThreadTypeE") {
+ HLE_AS(os_DestroyThread, "_ZN2nn2os13DestroyThreadEPNS0_10ThreadTypeE") {
+     HThread* t = g_threads.get(c->x[0]);
+     if (t->h) { WaitForSingleObject(t->h, INFINITE); CloseHandle(t->h); t->h = nullptr; }
++    thread_state(t, 0);
+ }
+ HLE_AS(os_SetThreadName, "_ZN2nn2os13SetThreadNameEPNS0_10ThreadTypeEPKc") {
+     HThread* t = g_threads.get(c->x[0]); t->name = c->x[1] ? (const char*)c->x[1] : "";
+@@ -227,7 +239,7 @@ HLE_AS(os_SetThreadName, "_ZN2nn2os13SetThreadNameEPNS0_10ThreadTypeEPKc") {
+ }
+ HLE_AS(os_GetCurrentThread, "_ZN2nn2os16GetCurrentThreadEv") { c->x[0] = t_self ? t_self->type : 0; }
+ HLE_AS(os_GetThreadId, "_ZN2nn2os11GetThreadIdEPKNS0_10ThreadTypeE") {
+-    HThread* t = g_threads.get(c->x[0]); c->x[0] = t->tid;
++    HThread* t = g_threads.get(c->x[0]); c->x[0] = *(u64*)(t->type + 0x1b0);
+ }
+ HLE_AS(os_GetThreadPriority, "_ZN2nn2os17GetThreadPriorityEPKNS0_10ThreadTypeE") { c->x[0] = (u64)g_threads.get(c->x[0])->prio; }
+ HLE_AS(os_ChangeThreadPriority, "_ZN2nn2os20ChangeThreadPriorityEPNS0_10ThreadTypeEi") {
+@@ -544,6 +556,9 @@ static u64 now_ticks() {
+     return (u64)((u128)t.QuadPart * kTickHz / (u64)f.QuadPart);
+ }
+ u64 rt_cntpct() { return now_ticks(); }      // CNTPCT_EL0 reads in lifted sdk code
++// UNITE tests: a match can run faster than real time (the command "speed N", see unite_ai.cpp)
++static std::atomic<double> g_speed{1}; double unite_speed_now() { return g_speed.load(std::memory_order_relaxed); }
++void unite_speed(double x) { if (!(x >= 1 && x <= 16)) return; g_speed = x; printf("[test] match speed x%g\n", x); fflush(stdout); }
+ HLE_AS(os_GetSystemTick, "_ZN2nn2os13GetSystemTickEv") { c->x[0] = now_ticks(); }
+ HLE_AS(os_GetSystemTickFrequency, "_ZN2nn2os22GetSystemTickFrequencyEv") { c->x[0] = kTickHz; }
+ HLE_AS(os_ConvertToTick, "_ZN2nn2os13ConvertToTickENS_8TimeSpanE") { c->x[0] = (u64)((s128)(s64)c->x[0] * kTickHz / 1000000000); }
+@@ -1027,3 +1042,5 @@ HLE_AS(osc_WaitEvent, "nnosWaitEvent") { hle_os_WaitEvent(c); }
+ // ---------------------------------------------------------------- address space
+ // AllocateAddressRegion / FreeAddressRegion live in hle_os_mem.cpp (alias region allocator).
+ HLE_AS(os_SetDyingMessageRegion, "_ZN2nn2os21SetDyingMessageRegionEmm") { c->x[0] = 0; }
++
++#include "unite_threads.inc"
+diff --git a/runtime/movie_core.h b/runtime/movie_core.h
+--- a/runtime/movie_core.h
++++ b/runtime/movie_core.h
+@@ -34,6 +34,7 @@
+ #include <cstdio>
+ #include <cstring>
+ #include <string>
++#include <algorithm>
+ #include <vector>
+ 
+ namespace movie_host {
+@@ -45,6 +46,7 @@ struct Track {
+     int width = 0, height = 0, channels = 0;
+     double rate = 0;
+     uint64_t default_dur_ns = 0;
++    int nal_len = 0;                       // MP4 H.264: bytes of each NAL length prefix; priv = SPS + PPS with start codes
+ };
+ struct Sample { int track; int64_t pts_us; uint64_t off; uint32_t size; bool key; };   // track = index into tracks
+ 
+@@ -206,7 +208,102 @@ struct WebM {
+         d = owned.data(); n = owned.size();
+         return index(err, errn);
+     }
++    // MP4 (UNITE's four videos: H.264 with optional AAC, plain stbl tables, no fragments)
++    static uint32_t b32(const uint8_t* p) { return (uint32_t)p[0] << 24 | p[1] << 16 | p[2] << 8 | p[3]; }
++    static uint64_t b64(const uint8_t* p) { return (uint64_t)b32(p) << 32 | b32(p + 4); }
++    template <class F> static void boxes(const uint8_t* p, const uint8_t* e, F&& f) {
++        while (p + 8 <= e) {
++            uint64_t s = b32(p), h = 8;
++            if (s == 1 && p + 16 <= e) { s = b64(p + 8); h = 16; } else if (!s) s = (uint64_t)(e - p);
++            if (s < h || s > (uint64_t)(e - p)) return;
++            f((const char*)p + 4, p + h, p + s);
++            p += s;
++        }
++    }
++    static bool is(const char* t, const char* n) { return !memcmp(t, n, 4); }
++    void mp4_trak(const uint8_t* p, const uint8_t* e) {
++        struct Box { const uint8_t *p = nullptr, *e = nullptr; } stsd, stts, ctts, stsz, stsc, stco, co64, stss, mdhd, hdlr, elst;
++        auto self = [&](auto& me, const uint8_t* a, const uint8_t* b) -> void {
++            boxes(a, b, [&](const char* t, const uint8_t* x, const uint8_t* y) {
++                if (is(t, "mdia") || is(t, "minf") || is(t, "stbl") || is(t, "edts")) me(me, x, y);
++#define NXR_BOX(n) else if (is(t, #n)) { if (!n.p) n = {x, y}; }   /* (the first: Adobe files put a second hdlr in minf) */
++                NXR_BOX(stsd) NXR_BOX(stts) NXR_BOX(ctts) NXR_BOX(stsz) NXR_BOX(stsc) NXR_BOX(stco) NXR_BOX(co64) NXR_BOX(stss) NXR_BOX(mdhd) NXR_BOX(hdlr) NXR_BOX(elst)
++#undef NXR_BOX
++            });
++        };
++        self(self, p, e);
++        if (!stsd.p || !stts.p || !stsz.p || !stsc.p || !(stco.p || co64.p) || !mdhd.p || !hdlr.p || stsd.e - stsd.p < 24) return;
++        const double ts = b32(mdhd.p + (mdhd.p[0] ? 20 : 12)); if (ts <= 0) return;
++        Track t; t.number = (int)tracks.size() + 1;
++        const uint8_t* en = stsd.p + 8; const char* cc = (const char*)en + 4; const uint8_t* ee = en + b32(en); if (ee > stsd.e) return;
++        if (is((const char*)hdlr.p + 8, "vide") && is(cc, "avc1") && ee - en > 86) {
++            t.type = 1; t.codec = "V_MPEG4/ISO/AVC"; t.width = en[32] << 8 | en[33]; t.height = en[34] << 8 | en[35];
++            boxes(en + 86, ee, [&](const char* bt, const uint8_t* x, const uint8_t* y) {
++                if (!is(bt, "avcC") || y - x < 7) return;
++                t.nal_len = (x[4] & 3) + 1;
++                const uint8_t* q = x + 5;
++                for (int set = 0; set < 2 && q < y; set++)
++                    for (int k = *q++ & (set ? 0xFF : 0x1F); k > 0 && q + 2 <= y; k--) {
++                        int len = q[0] << 8 | q[1]; q += 2; if (q + len > y) return;
++                        static const uint8_t sc[4] = {0, 0, 0, 1};
++                        t.priv.insert(t.priv.end(), sc, sc + 4); t.priv.insert(t.priv.end(), q, q + len); q += len;
++                    }
++            });
++            if (t.nal_len != 4) return;        // (start codes replace the lengths in place)
++        } else if (is((const char*)hdlr.p + 8, "soun") && is(cc, "mp4a") && ee - en > 36) {
++            t.type = 2; t.codec = "A_AAC"; t.channels = en[24] << 8 | en[25]; t.rate = b32(en + 32) >> 16;
++            const uint8_t* q = en + 36;        // esds: the AudioSpecificConfig is descriptor 5
++            for (; q + 8 < ee; q++) if (!memcmp(q, "esds", 4)) { q += 8; break; }
++            for (; q + 2 < ee; q++) if (*q == 4) { const uint8_t* l = q + 1; while (l < ee && *l & 0x80) l++; q = l + 14; break; }   // (DecoderConfig: 13 bytes, then descriptor 5)
++            if (q + 2 < ee && *q == 5) { const uint8_t* l = q + 1; while (l < ee && *l & 0x80) l++; int len = *l & 0x7F; if (l + 1 + len <= ee) t.priv.assign(l + 1, l + 1 + len); }
++        } else return;
++        int64_t shift = 0;                     // edit list: the media time the presentation starts at
++        if (elst.p && elst.e - elst.p >= 20 && !elst.p[0] && b32(elst.p + 4) == 1) { int32_t mt = (int32_t)b32(elst.p + 12); if (mt > 0) shift = mt; }
++        const uint32_t cnt = b32(stsz.p + 8), fixed = b32(stsz.p + 4), nch = b32((stco.p ? stco.p : co64.p) + 4), nsc = b32(stsc.p + 4);
++        const int ti = (int)tracks.size();
++        uint32_t si = 0, sc = 0, tti = 0, ttl = 0, ci = 0, cl = 0, ks = 0; int64_t dts = 0; const uint32_t ntt = b32(stts.p + 4), nct = ctts.p ? b32(ctts.p + 4) : 0, nks = stss.p ? b32(stss.p + 4) : 0;
++        for (uint32_t ch = 0; ch < nch && si < cnt; ch++) {
++            while (sc + 1 < nsc && b32(stsc.p + 8 + 12 * (sc + 1)) <= ch + 1) sc++;
++            uint64_t off = stco.p ? b32(stco.p + 8 + 4 * ch) : b64(co64.p + 8 + 8 * ch);
++            for (uint32_t k = b32(stsc.p + 8 + 12 * sc + 4); k > 0 && si < cnt; k--, si++) {
++                const uint32_t sz = fixed ? fixed : b32(stsz.p + 12 + 4 * si);
++                int64_t co = 0;
++                if (nct) { while (ci + 1 < nct && cl >= b32(ctts.p + 8 + 8 * ci)) { ci++; cl = 0; } co = (int32_t)b32(ctts.p + 12 + 8 * ci); cl++; }
++                while (tti + 1 < ntt && ttl >= b32(stts.p + 8 + 8 * tti)) { tti++; ttl = 0; }
++                const uint32_t dur = b32(stts.p + 12 + 8 * tti); ttl++;
++                bool key = !nks; if (ks < nks && b32(stss.p + 8 + 4 * ks) == si + 1) { key = true; ks++; }
++                if (off + sz <= n) { samples.push_back({ti, (int64_t)((dts + co - shift) * 1e6 / ts), off, sz, key}); order.push_back((int64_t)(dts * 1e6 / ts)); }
++                if (!t.default_dur_ns && dur) t.default_dur_ns = (uint64_t)(dur * 1e9 / ts);
++                off += sz; dts += dur;
++            }
++        }
++        if (dts * 1000.0 / ts > duration) duration = dts * 1000.0 / ts;   // (ms: timescale is 1e6 ns)
++        tracks.push_back(std::move(t));
++    }
++    std::vector<int64_t> order;                // (MP4) each sample's decode time, to merge the tracks
++    bool mp4_index() {
++        boxes(d, d + n, [&](const char* t, const uint8_t* x, const uint8_t* y) {
++            if (is(t, "moov")) boxes(x, y, [&](const char* t2, const uint8_t* x2, const uint8_t* y2) { if (is(t2, "trak")) mp4_trak(x2, y2); });
++        });
++        std::vector<size_t> ix(samples.size()); for (size_t i = 0; i < ix.size(); i++) ix[i] = i;
++        std::stable_sort(ix.begin(), ix.end(), [&](size_t a, size_t b) { return order[a] < order[b]; });
++        std::vector<Sample> s2; s2.reserve(ix.size()); for (size_t i : ix) s2.push_back(samples[i]);
++        samples.swap(s2); order.clear();
++        return !tracks.empty();
++    }
++    // One sample as the decoder wants it (H.264: start codes, SPS + PPS before a key frame); its size, or 0: does not fit
++    uint32_t read_sample(const Sample& s, uint8_t* out, uint64_t cap) const {
++        const Track& t = tracks[s.track];
++        const uint32_t pre = t.nal_len && s.key ? (uint32_t)t.priv.size() : 0;
++        if ((uint64_t)pre + s.size > cap) return 0;
++        if (pre) memcpy(out, t.priv.data(), pre);
++        memcpy(out + pre, d + s.off, s.size);
++        if (t.nal_len)
++            for (uint64_t i = pre; i + 4 <= (uint64_t)pre + s.size;) { uint32_t l = b32(out + i); out[i] = out[i + 1] = out[i + 2] = 0; out[i + 3] = 1; i += 4ull + l; }
++        return pre + s.size;
++    }
+     bool index(char* err, size_t errn) {
++        if (n > 12 && !memcmp(d + 4, "ftyp", 4)) { if (mp4_index()) return true; snprintf(err, errn, "MP4 with no track we play"); close(); return false; }
+         int64_t tc = 0;
+         walk(0, n, 0, nullptr, &tc);
+         if (tracks.empty()) { snprintf(err, errn, "no tracks"); close(); return false; }
+@@ -232,6 +329,7 @@ struct WebM {
+ struct MftVp9Dec {
+     IMFTransform* t = nullptr;
+     IMFSample* out_sample = nullptr;       // when the MFT does not provide samples
++    bool h264 = false;                     // the Windows H.264 decoder instead of the VP9 one
+     int w = 0, h = 0;                      // display size (tight NV12 output)
+     UINT32 ow = 0, oh = 0;                 // decoder buffer size (may be aligned, e.g. 1088)
+     LONG stride = 0;
+@@ -274,7 +372,8 @@ struct MftVp9Dec {
+         if (!have_mf()) { snprintf(err, errn, "no Media Foundation (mfplat.dll: an N edition without the Media Feature Pack)"); return false; }
+         startup();
+         w = width; h = height;
+-        MFT_REGISTER_TYPE_INFO in{MFMediaType_Video, MFVideoFormat_VP90};
++        const GUID fmt = h264 ? MFVideoFormat_H264 : MFVideoFormat_VP90;
++        MFT_REGISTER_TYPE_INFO in{MFMediaType_Video, fmt};
+         IMFActivate** acts = nullptr; UINT32 na = 0;
+         const UINT32 flag_sets[] = {MFT_ENUM_FLAG_SYNCMFT | MFT_ENUM_FLAG_LOCALMFT | MFT_ENUM_FLAG_SORTANDFILTER,
+                                     MFT_ENUM_FLAG_SYNCMFT | MFT_ENUM_FLAG_LOCALMFT | MFT_ENUM_FLAG_SORTANDFILTER | 0x400 /* UNTRUSTED_STOREMFT */};
+@@ -298,7 +397,7 @@ struct MftVp9Dec {
+         IMFMediaType* it = nullptr;
+         MFCreateMediaType(&it);
+         it->SetGUID(MF_MT_MAJOR_TYPE, MFMediaType_Video);
+-        it->SetGUID(MF_MT_SUBTYPE, MFVideoFormat_VP90);
++        it->SetGUID(MF_MT_SUBTYPE, fmt);
+         MFSetAttributeSize(it, MF_MT_FRAME_SIZE, (UINT32)w, (UINT32)h);
+         hr = t->SetInputType(0, it, 0);
+         it->Release();
+@@ -333,6 +432,7 @@ struct MftVp9Dec {
+                     DWORD need = out_cb ? out_cb : (DWORD)((size_t)(ow ? ow : w) * (oh ? oh : h) * 3 / 2);
+                     MFCreateMemoryBuffer(need, &mb); MFCreateSample(&out_sample); out_sample->AddBuffer(mb); mb->Release();
+                 }
++                { IMFMediaBuffer* b0 = nullptr; if (SUCCEEDED(out_sample->GetBufferByIndex(0, &b0))) { b0->SetCurrentLength(0); b0->Release(); } }   // (the H.264 one refuses a filled buffer)
+                 ob.pSample = out_sample;
+             }
+             HRESULT hr = t->ProcessOutput(0, 1, &ob, &status);
+@@ -379,6 +479,64 @@ struct MftVp9Dec {
+     ~MftVp9Dec() { close(); }
+ };
+ #endif
++#ifdef _WIN32
++// The Windows AAC decoder: raw AAC frames in, interleaved PCM16 out. The calling thread must have called CoInitializeEx.
++struct MftAacDec {
++    IMFTransform* t = nullptr; IMFSample* os = nullptr; DWORD cb = 0;
++    bool open(int rate, int ch, const std::vector<uint8_t>& priv, char* err, size_t errn) {
++        if (!MftVp9Dec::have_mf()) { snprintf(err, errn, "no Media Foundation"); return false; }
++        MftVp9Dec::startup();
++        static const GUID clsid = {0x32d186a7, 0x218f, 0x4c75, {0x88, 0x76, 0xdd, 0x77, 0x27, 0x3a, 0x89, 0x99}};   // CLSID_CMSAACDecMFT
++        HRESULT hr = CoCreateInstance(clsid, nullptr, CLSCTX_INPROC_SERVER, IID_PPV_ARGS(&t));
++        if (FAILED(hr)) { snprintf(err, errn, "no AAC decoder (hr %08lx)", (unsigned long)hr); return false; }
++        std::vector<uint8_t> asc = priv;
++        if (asc.size() < 2) {
++            static const int rates[] = {96000, 88200, 64000, 48000, 44100, 32000, 24000, 22050, 16000, 12000, 11025, 8000, 7350};
++            int ix = 3; for (int i = 0; i < 13; i++) if (rates[i] == rate) ix = i;
++            const int v = 2 << 11 | ix << 7 | ch << 3; asc = {(uint8_t)(v >> 8), (uint8_t)v};
++        }
++        uint8_t ud[64] = {0, 0, 0x29, 0}; if (asc.size() > 32) asc.resize(32);   // HEAACWAVEINFO after its WAVEFORMATEX, then the AudioSpecificConfig
++        memcpy(ud + 12, asc.data(), asc.size());
++        IMFMediaType* m = nullptr; MFCreateMediaType(&m);
++        m->SetGUID(MF_MT_MAJOR_TYPE, MFMediaType_Audio); m->SetGUID(MF_MT_SUBTYPE, MFAudioFormat_AAC); m->SetUINT32(MF_MT_AUDIO_BITS_PER_SAMPLE, 16);
++        m->SetUINT32(MF_MT_AUDIO_NUM_CHANNELS, ch); m->SetUINT32(MF_MT_AUDIO_SAMPLES_PER_SECOND, rate); m->SetUINT32(MF_MT_AAC_PAYLOAD_TYPE, 0);
++        m->SetBlob(MF_MT_USER_DATA, ud, (UINT32)(12 + asc.size()));
++        hr = t->SetInputType(0, m, 0); m->Release();
++        for (DWORD i = 0; SUCCEEDED(hr); i++) {
++            if (FAILED(hr = t->GetOutputAvailableType(0, i, &m))) break;
++            GUID g{}; UINT32 b = 0, oc = 0; m->GetGUID(MF_MT_SUBTYPE, &g); m->GetUINT32(MF_MT_AUDIO_BITS_PER_SAMPLE, &b); m->GetUINT32(MF_MT_AUDIO_NUM_CHANNELS, &oc);
++            const bool hit = g == MFAudioFormat_PCM && b == 16 && (int)oc == ch; if (hit) hr = t->SetOutputType(0, m, 0);
++            m->Release(); if (hit) break;
++        }
++        if (FAILED(hr)) { snprintf(err, errn, "AAC types refused (hr %08lx)", (unsigned long)hr); close(); return false; }
++        MFT_OUTPUT_STREAM_INFO si{}; t->GetOutputStreamInfo(0, &si); cb = si.cbSize < 65536 ? 65536 : si.cbSize;
++        IMFMediaBuffer* mb = nullptr; MFCreateMemoryBuffer(cb, &mb); MFCreateSample(&os); os->AddBuffer(mb); mb->Release();
++        t->ProcessMessage(MFT_MESSAGE_NOTIFY_BEGIN_STREAMING, 0); t->ProcessMessage(MFT_MESSAGE_NOTIFY_START_OF_STREAM, 0);
++        return true;
++    }
++    template <class F> bool pull(F&& f) {
++        for (;;) {
++            IMFMediaBuffer* mb = nullptr; os->GetBufferByIndex(0, &mb); mb->SetCurrentLength(0);
++            MFT_OUTPUT_DATA_BUFFER ob{}; ob.pSample = os; DWORD st = 0; HRESULT hr = t->ProcessOutput(0, 1, &ob, &st);
++            if (ob.pEvents) ob.pEvents->Release();
++            if (SUCCEEDED(hr)) { BYTE* p; DWORD len = 0; LONGLONG ts = 0; os->GetSampleTime(&ts); mb->Lock(&p, nullptr, &len); if (len) f(p, len, ts / 10); mb->Unlock(); }
++            mb->Release();
++            if (hr == MF_E_TRANSFORM_NEED_MORE_INPUT) return true;
++            if (FAILED(hr)) return false;
++        }
++    }
++    template <class F> bool decode(const uint8_t* p, uint32_t n, int64_t pts, F&& f) {
++        IMFMediaBuffer* mb = nullptr; IMFSample* s = nullptr; BYTE* d; MFCreateMemoryBuffer(n ? n : 1, &mb);
++        mb->Lock(&d, nullptr, nullptr); memcpy(d, p, n); mb->Unlock(); mb->SetCurrentLength(n); MFCreateSample(&s); s->AddBuffer(mb); mb->Release(); s->SetSampleTime(pts * 10);
++        HRESULT hr = t->ProcessInput(0, s, 0);
++        if (hr == MF_E_NOTACCEPTING) { pull(f); hr = t->ProcessInput(0, s, 0); }
++        s->Release(); return SUCCEEDED(hr) && pull(f);
++    }
++    template <class F> void drain(F&& f) { if (!t) return; t->ProcessMessage(MFT_MESSAGE_NOTIFY_END_OF_STREAM, 0); t->ProcessMessage(MFT_MESSAGE_COMMAND_DRAIN, 0); pull(f); }
++    void close() { if (os) { os->Release(); os = nullptr; } if (t) { t->Release(); t = nullptr; } }
++    ~MftAacDec() { close(); }
++};
++#endif
+ // libvpx VP9 decoder (software, up to 4 threads) with the same interface as the Media Foundation one above: open / decode / drain / flush /
+ // close, frames handed to the callback as tight NV12 (w x h Y, then interleaved UV), pts in microseconds. VP9 has no output
+ // reordering, so a frame comes out with the pts of the input that produced it (a hidden alt-ref input produces none; a
+@@ -454,6 +612,7 @@ struct Vp9Dec {
+     MftVp9Dec mft;
+ #endif
+     VpxVp9Dec vpx;
++    bool h264 = false;                     // (set before open) H.264: the Windows decoder only
+     bool soft = false, dead = false;       // libvpx decodes / no decoder left (decode fails at once)
+     int w = 0, h = 0;
+     char name[400] = "";
+@@ -463,6 +622,13 @@ struct Vp9Dec {
+     static const char* mode() { const char* m = getenv("NXR_MOVIE_DECODER"); return m && *m ? m : "auto"; }   // auto|mft|soft|none
+     bool open(int width, int height, char* err, size_t errn) {
+         w = width; h = height;
++#ifdef _WIN32
++        if (h264) {
++            mft.h264 = true;
++            if (mft.open(w, h, err, errn)) { snprintf(name, sizeof name, "%s", mft.name); return true; }
++            dead = true; return false;
++        }
++#endif
+         const char* m = mode();
+         if (!strcmp(m, "none")) { dead = true; snprintf(err, errn, "no decoder (NXR_MOVIE_DECODER=none)"); return false; }
+ #ifdef _WIN32
+@@ -492,7 +658,7 @@ struct Vp9Dec {
+         if (!soft) {
+             r = mft.decode(p, n, pts_us, cb);
+             frames_out = mft.frames_out;
+-            if (r || mft.inputs != 1 || mft.frames_out || !strcmp(mode(), "mft")) return r;
++            if (h264 || r || mft.inputs != 1 || mft.frames_out || !strcmp(mode(), "mft")) return r;
+             // the MFT refused the first input (a broken extension, or a GPU decoder that cannot take this stream): this
+             // is the keyframe, so libvpx can take over from here
+             mft.close();
+diff --git a/runtime/pc_crash.cpp b/runtime/pc_crash.cpp
+--- a/runtime/pc_crash.cpp
++++ b/runtime/pc_crash.cpp
+@@ -188,7 +188,7 @@ DWORD WINAPI crash_thread(void* arg) {
+     char stem8[MAX_PATH * 3];
+     WideCharToMultiByte(CP_UTF8, 0, stem, -1, stem8, sizeof stem8, nullptr, nullptr);
+ 
+-    say("totk.exe crash: %s (host thread %lu)\n", job->reason, (unsigned long)job->thread_id);
++    say("unite.exe crash: %s (host thread %lu)\n", job->reason, (unsigned long)job->thread_id);
+     memory_lines();
+     if (job->ep) {
+         EXCEPTION_RECORD* er = job->ep->ExceptionRecord;
+diff --git a/runtime/pc_dlss.cpp b/runtime/pc_dlss.cpp
+--- a/runtime/pc_dlss.cpp
++++ b/runtime/pc_dlss.cpp
+@@ -49,8 +49,8 @@ constexpr int FG_FSR = 16;   // (vk.h VK_NGX_FG_FSR)
+ 
+ const char *const V_DLSS[] = {"", "1", "dlaa", "fsr", "xess", nullptr};
+ const char *const N_DLSS[] = {"Off", "DLSS (NVIDIA RTX)", "DLAA (NVIDIA RTX)", "FSR (any GPU)", "XeSS (any GPU)", nullptr};
+-const char *const V_FG[] = {"", "1", "2", "3", "fsr", nullptr};
+-const char *const N_FG[] = {"Off", "DLSS x2", "DLSS x3", "DLSS x4", "FSR x2", nullptr};
++const char *const V_FG[] = {"", nullptr};   // (the owner: no frame generation, ever)
++const char *const N_FG[] = {"Off", nullptr};
+ 
+ void sr_to_env(const char *v) {   // (v: one of V_DLSS)
+     _putenv_s("TOTK_DLSS_SR", !strcmp(v, "1") || !strcmp(v, "dlaa") ? "1" : "");
+diff --git a/runtime/pc_help.cpp b/runtime/pc_help.cpp
+--- a/runtime/pc_help.cpp
++++ b/runtime/pc_help.cpp
+@@ -219,7 +219,7 @@ const Help k_help[] = {
+                                       "pointer, 2 = twice as far.")},
+     {"controls.walk_speed", PC_T("With the walk key held (Alt in the PC layout), how far the movement keys push the stick: "
+                                  "lower walks slower; 1 is as without the key.")},
+-    {"controls.key_min_hold_ms", PC_T("How long a quick tap of W, A, S or D keeps Link moving, so he takes a step instead of "
++    {"controls.key_min_hold_ms", PC_T("How long a quick tap of W, A, S or D keeps you moving, so your Pokémon takes a step instead of "
+                                       "sliding. 0 = off.")},
+     {"controls.sprint_toggle", PC_T("One press of the sprint key starts sprinting and the next stops it. Off: hold it, as on "
+                                     "the Switch.")},
+@@ -239,16 +239,12 @@ const Help k_help[] = {
+                                          "fast. The mouse keeps its own sensitivity.")},
+     {"controls.gyro", PC_T("A pad's motion controls (aiming, some puzzles). Off ignores the gyro.")},
+     {"controls.gyro_scale", PC_T("How far motion aim turns for a turn of the pad: 1 = the pad's own, 2 = twice as far.")},
+-    {"controls.deadzone_left", PC_T("How far the left stick must move before it counts. Raise it if Link moves with the stick "
++    {"controls.deadzone_left", PC_T("How far the left stick must move before it counts. Raise it if you move with the stick "
+                                     "at rest; lower it for finer steps. 0 = the pad's own.")},
+     {"controls.deadzone_right", PC_T("How far the right stick must move before it counts. Raise it if the camera turns with "
+                                      "the stick at rest; lower it for finer aiming. 0 = the pad's own.")},
+     // Game
+-    {"game.language", PC_T("The game's texts and subtitles, and these settings' own (English, Spanish, Russian, Brazilian "
+-                           "Portuguese, Simplified Chinese, Traditional Chinese). Português (Brasil): 1.4.3's texts; "
+-                           "with 1.0.0 they need the "
+-                           "1.4.3 update given to Setup (English otherwise), voices stay English. Automatic: Windows' "
+-                           "language if the game has it, else English.")},
++    {"game.language", PC_T("The game's language, from the next start. Automatic: Windows' language if the game has it, else English.")},
+     {"game.skip_opening", PC_T("A new game skips the opening and starts on the Great Sky Island. F2 or Minus on the title "
+                                "screen also switch it. Game version 1.0.0 only (on 1.4.x the opening plays and the row "
+                                "is hidden).")},
+diff --git a/runtime/pc_overlay.cpp b/runtime/pc_overlay.cpp
+--- a/runtime/pc_overlay.cpp
++++ b/runtime/pc_overlay.cpp
+@@ -153,7 +153,7 @@ std::string package_field(const char *name) {
+     return out;
+ }
+ std::string system_info() {
+-    std::string t = "Tears of the Kingdom (nxrecomp)";
++    std::string t = "Pok\u00e9mon Unite (nxrecomp)";
+     const std::string rel = package_field("release"), commit = package_field("commit"), ver = package_field("version");
+     t += rel.empty() ? std::string(commit.empty() ? ", development build" : "") : ", " + rel;
+     if (!commit.empty()) t += ", commit " + commit.substr(0, 9) + (package_field("dirty") == "1" ? " (dirty)" : "");
+@@ -206,6 +206,7 @@ std::string system_info() {
+     return pc_mask_user(t);
+ }
+ bool copy_text(const std::string &utf8) {
++    if (getenv("TOTK_NO_FOCUS")) return true;   // (silent test runs leave the clipboard alone)
+ #ifndef _WIN32
+     return SDL_SetClipboardText(utf8.c_str());
+ #else
+@@ -1082,19 +1083,22 @@ void help_box() {
+     g_help_h = ImGui::GetCursorPosY() - y0;
+ }
+ 
++}  // namespace
++void unite_page_extra(const char *page); bool unite_hidden(const char *key);   // (unite_settings.cpp)
++namespace {
+ void settings_page(const char *page) {
+     const int n = pc_settings_count();
+     std::vector<const char *> sections;   // in the order they first appear (rows of several tables share a section)
+     for (int i = 0; i < n; i++) {
+         pc_setting_view s = pc_settings_at(i);
+-        if (strcmp(s.def->page, page)) continue;
++        if (strcmp(s.def->page, page) || unite_hidden(s.def->key)) continue;
+         bool seen = false;
+         for (const char *q : sections) seen |= !strcmp(q, s.def->section);
+         if (!seen) sections.push_back(s.def->section);
+     }
+     // the rows scroll above the help line (three lines of text) and the window's own lines under the tabs
+     const float help_h = std::max(ImGui::GetTextLineHeightWithSpacing() * 3 + ImGui::GetStyle().ItemSpacing.y * 2, g_help_h);
+-    ImGui::BeginChild("##rows", ImVec2(0, -(help_h + g_footer_h)));
++    ImGui::BeginChild("##rows", ImVec2(0, -(help_h + g_footer_h)), ImGuiChildFlags_NavFlattened);   // (a pad walks from the tabs into the rows)
+     for (const char *section : sections) {
+         ImGui::SeparatorText(pc_tr(section));
+         if (!ImGui::BeginTable(section, 3, ImGuiTableFlags_SizingStretchProp)) continue;
+@@ -1103,10 +1107,11 @@ void settings_page(const char *page) {
+         ImGui::TableSetupColumn("state", ImGuiTableColumnFlags_WidthStretch, 0.15f);
+         for (int i = 0; i < n; i++) {
+             pc_setting_view s = pc_settings_at(i);
+-            if (!strcmp(s.def->page, page) && !strcmp(s.def->section, section)) setting_row(s);
++            if (!strcmp(s.def->page, page) && !strcmp(s.def->section, section) && !unite_hidden(s.def->key)) setting_row(s);
+         }
+         ImGui::EndTable();
+     }
++    unite_page_extra(page);
+     if (sections.empty()) {
+         ImGui::TextDisabled("%s", pc_tr("No settings on this page yet."));
+     } else {
+@@ -1184,7 +1189,7 @@ void settings_window(uint32_t w, uint32_t h) {
+                 ImGui::EndTabItem();
+             }
+             // the rebinding pages: the last tab, once the rebinding API answers
+-            const bool with_keys = pc_bind_keys_available();
++            const bool with_keys = false;   // (its names are the first game's; UNITE: the buttons, Controls > Key bindings)
+             const int keys = amiibo + (with_amiibo ? 1 : 0), tabs = keys + (with_keys ? 1 : 0);
+             if (with_keys && ImGui::BeginTabItem((std::string(pc_tr("Keys")) + "###Keys").c_str(), nullptr, want == keys ? ImGuiTabItemFlags_SetSelected : 0)) {
+                 cur = keys;
+diff --git a/runtime/pc_shot.cpp b/runtime/pc_shot.cpp
+--- a/runtime/pc_shot.cpp
++++ b/runtime/pc_shot.cpp
+@@ -3,7 +3,7 @@
+ // are written as a PNG by Windows Imaging Component (part of Windows, no library to ship) on a thread of their own,
+ // so the frame that asked is not held up by the encoding. Folder: the user's Screenshots folder
+ // (FOLDERID_Screenshots, normally %USERPROFILE%\Pictures\Screenshots, created if missing; TOTK_PC_SHOT_DIR overrides
+-// it); name "Tears of the Kingdom <date> <time>.png". On unless TOTK_PC_SHOT=0.
++// it); name "Pok\u00e9mon Unite <date> <time>.png". On unless TOTK_PC_SHOT=0.
+ #include "pc.h"
+ #include "pc_text.h"
+ 
+@@ -50,8 +50,8 @@ bool screenshot_path(wchar_t* out, size_t n) {
+     }
+     SYSTEMTIME t; GetLocalTime(&t);
+     for (int k = 0; k < 100; k++) {   // two in the same second get a suffix
+-        if (k) swprintf(out, n, L"%s\\Tears of the Kingdom %04u-%02u-%02u %02u-%02u-%02u (%d).png", dir, t.wYear, t.wMonth, t.wDay, t.wHour, t.wMinute, t.wSecond, k);
+-        else swprintf(out, n, L"%s\\Tears of the Kingdom %04u-%02u-%02u %02u-%02u-%02u.png", dir, t.wYear, t.wMonth, t.wDay, t.wHour, t.wMinute, t.wSecond);
++        if (k) swprintf(out, n, L"%s\\Pok\u00e9mon Unite %04u-%02u-%02u %02u-%02u-%02u (%d).png", dir, t.wYear, t.wMonth, t.wDay, t.wHour, t.wMinute, t.wSecond, k);
++        else swprintf(out, n, L"%s\\Pok\u00e9mon Unite %04u-%02u-%02u %02u-%02u-%02u.png", dir, t.wYear, t.wMonth, t.wDay, t.wHour, t.wMinute, t.wSecond);
+         // CREATE_NEW reserves the name atomically; write_png overwrites it
+         HANDLE f = CreateFileW(out, GENERIC_WRITE, 0, nullptr, CREATE_NEW, FILE_ATTRIBUTE_NORMAL, nullptr);
+         if (f != INVALID_HANDLE_VALUE) { CloseHandle(f); CoTaskMemFree(dir); return true; }
+@@ -205,7 +205,7 @@ bool screenshot_path(std::string* out) {
+     localtime_r(&now, &t);
+     for (int k = 0; k < 100; k++) {   // two in the same second get a suffix; O_EXCL reserves the name
+         char name[96];
+-        int n = snprintf(name, sizeof name, "Tears of the Kingdom %04d-%02d-%02d %02d-%02d-%02d", t.tm_year + 1900, t.tm_mon + 1,
++        int n = snprintf(name, sizeof name, "Pok\u00e9mon Unite %04d-%02d-%02d %02d-%02d-%02d", t.tm_year + 1900, t.tm_mon + 1,
+                          t.tm_mday, t.tm_hour, t.tm_min, t.tm_sec);
+         if (k) snprintf(name + n, sizeof name - n, " (%d)", k);
+         *out = dir + "/" + name + ".png";
+diff --git a/runtime/rt_main.cpp b/runtime/rt_main.cpp
+--- a/runtime/rt_main.cpp
++++ b/runtime/rt_main.cpp
+@@ -53,6 +53,13 @@ extern const u64 g_s_ftab_count;
+ extern const char* const g_s_imp_names[];
+ extern const u64 g_s_imp_count;
+ constexpr u64 kMaxSdkImports = 16384;
++// UNITE: subsdk0 (the movie library), gen.py --prefix u, the third module
++extern const FtabEnt g_u_ftab_init[];
++extern const u64 g_u_ftab_count;
++extern const char* const g_u_imp_names[];
++extern const u64 g_u_imp_count;
++GuestFn g_u_imp[kMaxSdkImports];
++static GuestFn* g_uftab; static u64 g_uftab_n;
+ GuestFn g_s_imp[kMaxSdkImports];
+ static GuestFn* g_sftab; static u64 g_sftab_n;         // indexed by (addr - SDK_BASE) >> 2
+ 
+@@ -61,7 +68,8 @@ GuestFn g_imp[kMaxImports];
+ 
+ static const u64 MAIN_BASE = 0x7100000000ull;
+ static const u64 SDK_BASE  = 0x7180000000ull;          // sdk image: data exports + lifted code (gen/sdk)
+-static const u64 IMP_FAKE  = MAIN_BASE + 0x5000000ull; // fake code address of import i = IMP_FAKE + 4*i
++static const u64 SUB_BASE  = 0x7190000000ull;          // subsdk0
++static const u64 IMP_FAKE  = MAIN_BASE + 0x7100000ull; // (UNITE: main text ends at 0x700fe48) fake code address of import i = IMP_FAKE + 4*i
+ 
+ [[noreturn]] static void die(const char* fmt, ...) {
+     va_list ap; va_start(ap, fmt); vfprintf(stderr, fmt, ap); va_end(ap); fputc('\n', stderr); fflush(stderr);
+@@ -130,7 +138,8 @@ static void load_module(Module& m, const std::string& path) {
+     printf("[ld] %s at %llx size %llx syms %u exports %zu\n", m.name, m.base, m.size, nsyms, m.exports.size());
+ }
+ 
+-static Module g_main{"main", MAIN_BASE}, g_sdk{"sdk", SDK_BASE};
++static Module g_main{"main", MAIN_BASE}, g_sdk{"sdk", SDK_BASE}, g_sub{"subsdk0", SUB_BASE};
++static std::unordered_map<std::string, u64> g_hle_addr;   // HLE name -> guest code address (subsdk0 takes pointers to them)
+ extern "C" void totk_engine_boot(u64 main_base);   // nvn/totk_game_patches.c
+ static std::unordered_map<std::string, u32> g_imp_index;
+ 
+@@ -142,6 +151,8 @@ static u64 resolve(Module& m, u32 si, int* unresolved) {
+         if (y.type == 1) {                                   // STT_OBJECT: real data from the sdk image
+             auto it = g_sdk.exports.find(y.name);
+             if (it != g_sdk.exports.end()) return it->second;
++            it = g_sub.exports.find(y.name);
++            if (it != g_sub.exports.end()) return it->second;
+         } else {
+             auto it = g_imp_index.find(y.name);
+             if (it != g_imp_index.end()) return IMP_FAKE + 4ull * it->second;
+@@ -149,7 +160,12 @@ static u64 resolve(Module& m, u32 si, int* unresolved) {
+     } else {
+         auto it = g_main.exports.find(y.name);
+         if (it != g_main.exports.end()) return it->second;
++        if (y.type != 1) { auto h = g_hle_addr.find(y.name); if (h != g_hle_addr.end()) return h->second; }
++        Module& o = &m == &g_sub ? g_sdk : g_sub;
++        it = o.exports.find(y.name);
++        if (it != o.exports.end()) return it->second;
+     }
++    if (getenv("UNITE_LD_LOG")) printf("[ld] %s: no definition of %s\n", m.name, y.name.c_str());
+     (*unresolved)++;
+     return 0;
+ }
+@@ -210,11 +226,12 @@ HleWrap::HleWrap(const char* name, GuestFn fn, GuestFn* orig) { hle_wraps()[name
+ extern "C" int __llvm_profile_write_file(void);   // (compiler-rt profile runtime)
+ #endif
+ bool g_imp_count_all = getenv("TOTK_IMP_STATS") != nullptr || getenv("TOTK_WATCHDOG") != nullptr;
++std::atomic<int> g_world_paused{0};   // unite_threads.inc: the garbage collector has stopped threads
+ static void imp_dispatch(int i, Ctx* c) {
+     u64 n = g_imp_calls[i].load(std::memory_order_relaxed);
+     if (n < 3 || g_imp_count_all) n = g_imp_calls[i].fetch_add(1, std::memory_order_relaxed) + 1;
+     else n = 4;
+-    if (n <= 3 || g_trace_all) {
++    if ((n <= 3 || g_trace_all) && !g_world_paused.load(std::memory_order_relaxed)) {
+         printf("[imp %6llu] %s%s(%llx, %llx, %llx, %llx) lr=%llx\n", (unsigned long long)++g_imp_seq,
+                g_hle[i] ? "" : "UNIMPL ", g_imp_names[i], c->x[0], c->x[1], c->x[2], c->x[3], c->x[30]);
+         if (!g_hle[i]) fflush(stdout);
+@@ -234,6 +251,11 @@ void rt_call_indirect(Ctx* c, u64 t) {
+         if (i < g_sftab_n && g_sftab[i]) return g_sftab[i](c);
+         rt_trap(c, t, "indirect call into sdk image (no lifted function at this address)");
+     }
++    if (t >= SUB_BASE && t < SUB_BASE + g_sub.size) {
++        u64 i = (t - SUB_BASE) >> 2;
++        if (i < g_uftab_n && g_uftab[i]) return g_uftab[i](c);
++        rt_trap(c, t, "indirect call into subsdk0 (no lifted function at this address)");
++    }
+     rt_trap(c, t, "indirect call to unknown target");
+ }
+ static thread_local Ctx* t_ctx;     // guest context of this host thread (crash reports, rt_fatal_guest)
+@@ -518,6 +540,7 @@ extern "C" void pc_gpu_safe_notice(int stage) {
+               20000);
+ }
+ static thread_local bool t_crash_unhandled;   // (on_crash_unhandled: nobody handled it, report it now)
++void un_crash_names(Ctx* c);
+ static LONG WINAPI on_crash(EXCEPTION_POINTERS* ep) {
+     auto* er = ep->ExceptionRecord;
+     if (er->ExceptionCode < 0xC0000000u || t_prof_unwind) return EXCEPTION_CONTINUE_SEARCH;
+@@ -632,6 +655,7 @@ static LONG WINAPI on_crash(EXCEPTION_POINTERS* ep) {
+     if (Ctx* c = t_ctx) {
+         for (int i = 0; i < 31; i++) crash_say("x%-2d=%016llx%s", i, c->x[i], i % 4 == 3 ? "\n" : "  ");
+         crash_say("  sp=%016llx tpidr=%016llx\n", c->sp, c->tpidr);
++        un_crash_names(c);   // unite_eh.cpp
+         u64 fp = c->x[29];      // guest backtrace (x29 frame chain on the guest stack)
+         // the first 24 frames, then the last 8 (where the thread came from: its job / worker loop and entry; #51's chain
+         // was cut at 24 inside the AI recursion)
+@@ -1480,6 +1504,7 @@ int main(int argc, char** argv) {
+ 
+     load_module(g_main, dir + "/main.bin");
+     load_module(g_sdk, dir + "/sdk.bin");
++    load_module(g_sub, dir + "/subsdk0.bin");
+     mods_exefs_start(dir.c_str());   // the mods' ExeFS patches into main (before relocation, as the Switch loader), cheats
+     relocate(g_sdk);
+     relocate(g_main);
+@@ -1494,6 +1519,15 @@ int main(int argc, char** argv) {
+     for (u64 i = 0; i < g_s_ftab_count; i++) if ((g_s_ftab_init[i].off >> 2) + 1 > g_sftab_n) g_sftab_n = (g_s_ftab_init[i].off >> 2) + 1;
+     g_sftab = (GuestFn*)VirtualAlloc(nullptr, g_sftab_n * sizeof(GuestFn), MEM_RESERVE | MEM_COMMIT, PAGE_READWRITE);
+     for (u64 i = 0; i < g_s_ftab_count; i++) g_sftab[g_s_ftab_init[i].off >> 2] = g_s_ftab_init[i].fn;
++    for (u64 i = 0; i < g_u_ftab_count; i++) if ((g_u_ftab_init[i].off >> 2) + 1 > g_uftab_n) g_uftab_n = (g_u_ftab_init[i].off >> 2) + 1;
++    g_uftab = (GuestFn*)VirtualAlloc(nullptr, g_uftab_n * sizeof(GuestFn), MEM_RESERVE | MEM_COMMIT, PAGE_READWRITE);
++    for (u64 i = 0; i < g_u_ftab_count; i++) g_uftab[g_u_ftab_init[i].off >> 2] = g_u_ftab_init[i].fn;
++    auto sub_fn = [](const std::string& name) -> GuestFn {     // subsdk0 export -> its lifted function
++        auto e = g_sub.exports.find(name);
++        if (e == g_sub.exports.end()) return nullptr;
++        u64 i = (e->second - SUB_BASE) >> 2;
++        return i < g_uftab_n ? g_uftab[i] : nullptr;
++    };
+     auto lifted = [](const std::string& name) -> GuestFn {     // sdk export -> its lifted function
+         auto e = g_sdk.exports.find(name);
+         if (e == g_sdk.exports.end() || e->second < SDK_BASE) return nullptr;
+@@ -1530,6 +1564,10 @@ int main(int argc, char** argv) {
+             if (w != hle_wraps().end()) { *w->second.second = lf; g_hle[i] = w->second.first; }
+         }
+         else if (it != hle_table().end()) { g_hle[i] = it->second; nhle++; }
++        else if (GuestFn u = sub_fn(nm)) { g_hle[i] = u; nlift++; }
++        // the C / C++ library the HLE does not cover runs the sdk's own code; a system service stays a logged stub
++        else if (((nm.find("2nn") == std::string::npos && nm.compare(0, 2, "nn")) || nm.find("_ZN2nn5codec") == 0) && (lf = lifted(nm))) { g_hle[i] = lf; nlift++; }
++        else printf("[ld] stub: %s\n", nm.c_str());
+         g_imp[i] = k_thunks[i];
+         g_ftab[(IMP_FAKE - MAIN_BASE) / 4 + i] = k_thunks[i];
+     }
+@@ -1549,12 +1587,30 @@ int main(int argc, char** argv) {
+         if (!white && it != hle_table().end()) { f = it->second; sh++; }
+         else if (me != g_main.exports.end() && ((me->second - MAIN_BASE) >> 2) < g_ftab_n && g_ftab[(me->second - MAIN_BASE) >> 2]) {
+             f = g_ftab[(me->second - MAIN_BASE) >> 2]; sm++;
+-        } else if ((f = lifted(nm))) ss++;
++        } else if ((f = lifted(nm)) || (f = sub_fn(nm))) ss++;
+         else { f = sdk_imp_missing; sx++; printf("[ld] sdk unbound: %s\n", nm.c_str()); }
+         g_s_imp[i] = f;
+     }
+     printf("[ld] sdk: %llu lifted functions; %llu PLT slots -> %d HLE, %d main, %d lifted, %d unbound\n", g_s_ftab_count,
+            g_s_imp_count, sh, sm, ss, sx);
++    if (g_u_imp_count > kMaxSdkImports) die("too many subsdk0 imports %llu", g_u_imp_count);
++    sh = sm = ss = sx = 0;
++    for (u32 i = 0; i < g_u_imp_count; i++) {
++        std::string nm = g_u_imp_names[i];
++        GuestFn f = nullptr;
++        auto it = hle_table().find(nm);
++        auto me = g_main.exports.find(nm);
++        if (!in_lift(nm) && it != hle_table().end()) { f = it->second; sh++; g_hle_addr.emplace(nm, 0); }
++        else if (me != g_main.exports.end() && ((me->second - MAIN_BASE) >> 2) < g_ftab_n && g_ftab[(me->second - MAIN_BASE) >> 2]) {
++            f = g_ftab[(me->second - MAIN_BASE) >> 2]; sm++;
++        } else if ((f = sub_fn(nm)) || (f = lifted(nm))) ss++;
++        else { f = sdk_imp_missing; sx++; printf("[ld] subsdk0 unbound: %s\n", nm.c_str()); }
++        g_u_imp[i] = f;
++    }
++    for (auto& h : g_hle_addr) h.second = rt_host_fn_addr(hle_table()[h.first]);
++    relocate(g_sub);
++    printf("[ld] subsdk0: %llu lifted functions; %llu PLT slots -> %d HLE, %d main, %d lifted, %d unbound\n", g_u_ftab_count,
++           g_u_imp_count, sh, sm, ss, sx);
+     fflush(stdout);
+ 
+ #ifdef _WIN32
+diff --git a/runtime/nvn/astc.c b/runtime/nvn/astc.c
+--- a/runtime/nvn/astc.c
++++ b/runtime/nvn/astc.c
+@@ -361,6 +361,138 @@ static bool unpack_endpoints(int cem, const uint8_t *v, int e0[4], int e1[4]) {
+     }
+ }
+ 
++// ---- HDR endpoints (Khronos Data Format spec, ASTC HDR; 12-bit LNS values) ----
++
++static inline int clamp12(int v) { return v < 0 ? 0 : v > 0xFFF ? 0xFFF : v; }
++static inline bool cem_hdr(int cem) { return cem == 2 || cem == 3 || cem == 7 || cem == 11 || cem == 14 || cem == 15; }
++
++static void hdr_rgb_scale(const uint8_t *v, int e0[4], int e1[4]) {   // mode 7
++    int mv = (v[0] & 0xC0) >> 6 | (v[1] & 0x80) >> 5 | (v[2] & 0x80) >> 4, maj, mode;
++    if ((mv & 0xC) != 0xC) { maj = mv >> 2; mode = mv & 3; }
++    else if (mv != 0xF) { maj = mv & 3; mode = 4; }
++    else { maj = 0; mode = 5; }
++    int r = v[0] & 0x3F, g = v[1] & 0x1F, b = v[2] & 0x1F, s = v[3] & 0x1F;
++    int x0 = v[1] >> 6 & 1, x1 = v[1] >> 5 & 1, x2 = v[2] >> 6 & 1, x3 = v[2] >> 5 & 1;
++    int x4 = v[3] >> 7 & 1, x5 = v[3] >> 6 & 1, x6 = v[3] >> 5 & 1, o = 1 << mode;
++    if (o & 0x30) g |= x0 << 6;
++    if (o & 0x3A) g |= x1 << 5;
++    if (o & 0x30) b |= x2 << 6;
++    if (o & 0x3A) b |= x3 << 5;
++    if (o & 0x3D) s |= x6 << 5;
++    if (o & 0x2D) s |= x5 << 6;
++    if (o & 0x04) s |= x4 << 7;
++    if (o & 0x3B) r |= x4 << 6;
++    if (o & 0x04) r |= x3 << 6;
++    if (o & 0x10) r |= x5 << 7;
++    if (o & 0x0F) r |= x2 << 7;
++    if (o & 0x05) r |= x1 << 8;
++    if (o & 0x0A) r |= x0 << 8;
++    if (o & 0x05) r |= x0 << 9;
++    if (o & 0x02) r |= x6 << 9;
++    if (o & 0x01) r |= x3 << 10;
++    if (o & 0x02) r |= x5 << 10;
++    static const int sh[6] = {1, 1, 2, 3, 4, 5};
++    r <<= sh[mode]; g <<= sh[mode]; b <<= sh[mode]; s <<= sh[mode];
++    if (mode != 5) { g = r - g; b = r - b; }
++    int t;
++    if (maj == 1) t = r, r = g, g = t;
++    if (maj == 2) t = r, r = b, b = t;
++    e1[0] = clamp12(r); e1[1] = clamp12(g); e1[2] = clamp12(b);
++    e0[0] = clamp12(r - s); e0[1] = clamp12(g - s); e0[2] = clamp12(b - s);
++}
++
++static void hdr_rgb_direct(const uint8_t *v, int e0[4], int e1[4]) {   // mode 11 (and the colour of 14, 15)
++    int mv = v[1] >> 7 | (v[2] & 0x80) >> 6 | (v[3] & 0x80) >> 5, maj = v[4] >> 7 | (v[5] & 0x80) >> 6;
++    if (maj == 3) {
++        e0[0] = v[0] << 4; e0[1] = v[2] << 4; e0[2] = (v[4] & 0x7F) << 5;
++        e1[0] = v[1] << 4; e1[1] = v[3] << 4; e1[2] = (v[5] & 0x7F) << 5;
++        return;
++    }
++    int a = v[0] | (v[1] & 0x40) << 2, b0 = v[2] & 0x3F, b1 = v[3] & 0x3F, c = v[1] & 0x3F, d0 = v[4] & 0x7F, d1 = v[5] & 0x7F;
++    int x0 = v[2] >> 6 & 1, x1 = v[3] >> 6 & 1, x2 = v[4] >> 6 & 1, x3 = v[5] >> 6 & 1, x4 = v[4] >> 5 & 1, x5 = v[5] >> 5 & 1, o = 1 << mv;
++    if (o & 0xA4) a |= x0 << 9;
++    if (o & 0x08) a |= x2 << 9;
++    if (o & 0x50) a |= x4 << 9;
++    if (o & 0x50) a |= x5 << 10;
++    if (o & 0xA0) a |= x1 << 10;
++    if (o & 0xC0) a |= x2 << 11;
++    if (o & 0x04) c |= x1 << 6;
++    if (o & 0xE8) c |= x3 << 6;
++    if (o & 0x20) c |= x2 << 7;
++    if (o & 0x5B) { b0 |= x0 << 6; b1 |= x1 << 6; }
++    if (o & 0x12) { b0 |= x2 << 7; b1 |= x3 << 7; }
++    static const int db[8] = {7, 6, 7, 6, 5, 6, 5, 6};
++    const int n = 1 << db[mv];   // (d0, d1: sign-extended from db bits)
++    d0 &= n - 1; d1 &= n - 1;
++    if (d0 & n >> 1) d0 -= n;
++    if (d1 & n >> 1) d1 -= n;
++    const int m = 1 << (mv >> 1 ^ 3);
++    a *= m; b0 *= m; b1 *= m; c *= m; d0 *= m; d1 *= m;
++    e1[0] = clamp12(a); e1[1] = clamp12(a - b0); e1[2] = clamp12(a - b1);
++    e0[0] = clamp12(a - c); e0[1] = clamp12(a - b0 - c - d0); e0[2] = clamp12(a - b1 - c - d1);
++    if (maj) {
++        int t = e0[0]; e0[0] = e0[maj]; e0[maj] = t;
++        t = e1[0]; e1[0] = e1[maj]; e1[maj] = t;
++    }
++}
++
++// 16-bit endpoints of any mode for the half-float decode; returns 0 no HDR channel, 1 the colour is HDR and alpha is not,
++// 2 all four are (LNS values << 4; LDR values expanded * 257).
++static int unpack_endpoints_hdr(int cem, const uint8_t *v, int e0[4], int e1[4]) {
++    if (!cem_hdr(cem)) {
++        unpack_endpoints(cem, v, e0, e1);
++        for (int c = 0; c < 4; c++) e0[c] *= 257, e1[c] *= 257;
++        return 0;
++    }
++    e0[3] = e1[3] = 0x780;   // (1.0)
++    int y0, y1;
++    switch (cem) {
++    case 2:
++        if (v[1] >= v[0]) { y0 = v[0] << 4; y1 = v[1] << 4; }
++        else { y0 = (v[1] << 4) + 8; y1 = (v[0] << 4) - 8; }
++        e0[0] = e0[1] = e0[2] = y0; e1[0] = e1[1] = e1[2] = y1;
++        break;
++    case 3: {
++        int d;
++        if (v[0] & 0x80) { y0 = (v[1] & 0xE0) << 4 | (v[0] & 0x7F) << 2; d = (v[1] & 0x1F) << 2; }
++        else { y0 = (v[1] & 0xF0) << 4 | (v[0] & 0x7F) << 1; d = (v[1] & 0x0F) << 1; }
++        e0[0] = e0[1] = e0[2] = y0; e1[0] = e1[1] = e1[2] = clamp12(y0 + d);
++        break;
++    }
++    case 7: hdr_rgb_scale(v, e0, e1); break;
++    default: hdr_rgb_direct(v, e0, e1); break;
++    }
++    if (cem == 15) {
++        int m = v[6] >> 7 | (v[7] >> 6 & 2), a0 = v[6] & 0x7F, a1 = v[7] & 0x7F;
++        if (m == 3) { a0 <<= 5; a1 <<= 5; }
++        else {
++            a0 |= a1 << (m + 1) & 0x780;
++            a1 &= 0x3F >> m;
++            a1 ^= 0x20 >> m;
++            a1 -= 0x20 >> m;
++            a0 <<= 4 - m;
++            a1 *= 1 << (4 - m);
++            a1 = clamp12(a1 + a0);
++        }
++        e0[3] = a0; e1[3] = a1;
++    }
++    for (int c = 0; c < 4; c++) e0[c] <<= 4, e1[c] <<= 4;
++    if (cem == 14) { e0[3] = v[6] * 257; e1[3] = v[7] * 257; return 1; }
++    return 2;
++}
++
++static inline uint16_t lns_to_half(uint32_t c) {
++    uint32_t m = c & 0x7FF, mt = m < 512 ? 3 * m : m < 1536 ? 4 * m - 512 : 5 * m - 2048, h = (c >> 11) << 10 | mt >> 3;
++    return (uint16_t)(h > 0x7BFF ? 0x7BFF : h);
++}
++static inline uint16_t unorm16_to_half(uint32_t c) {   // (c / 65536, rounded towards zero; 65535 is 1.0)
++    if (c == 65535) return 0x3C00;
++    if (c < 4) return (uint16_t)(c << 8);              // (denormal halves)
++    int e = 31 - __builtin_clz(c);                     // c = 2^e * 1.m, e 2..15
++    uint32_t m = e >= 10 ? c >> (e - 10) : c << (10 - e);
++    return (uint16_t)((uint32_t)(e - 1) << 10 | (m & 0x3FF));
++}
++
+ // ---- block ----
+ 
+ static void fill_error(uint8_t *out, int texels) {
+@@ -369,19 +501,34 @@ static void fill_error(uint8_t *out, int texels) {
+     }
+ }
+ 
+-bool astc_decode_block(const uint8_t block[16], uint32_t bw, uint32_t bh, bool srgb, uint8_t *out) {
++// (out: RGBA8, or hout: RGBA16F with the HDR modes decoded; with neither: does the block use an HDR mode?)
++static inline __attribute__((always_inline)) bool decode_block(const uint8_t block[16], uint32_t bw, uint32_t bh, bool srgb, uint8_t *out, uint16_t *hout) {
+     if (bw < 4 || bh < 4 || bw > 12 || bh > 12) return false;  // not an ASTC 2D footprint
+     int texels = (int)(bw * bh);
+     Bits128 b = {load64(block), load64(block + 8)};
+     uint32_t mode = (uint32_t)(b.lo & 0x7FF);
+ 
+     if ((mode & 0x1FF) == 0x1FC) {  // void extent
+-        if (mode & 0x200) goto error;           // HDR (fp16) constant: error in LDR
++        if (!out && !hout) return (mode & 0x200) != 0;
++        if (mode & 0x200) {                     // HDR (fp16) constant: error in LDR
++            if (!hout) goto error;
++            uint16_t c[4];
++            memcpy(c, block + 8, 8);
++            for (int i = 0; i < texels; i++) memcpy(hout + 4 * i, c, 8);
++            return true;
++        }
+         if ((b.lo >> 10 & 3) != 3) goto error;  // reserved bits
+         uint32_t s0 = rbits(&b, 12, 13), s1 = rbits(&b, 25, 13);
+         uint32_t t0 = rbits(&b, 38, 13), t1 = rbits(&b, 51, 13);
+         bool all_ones = s0 == 0x1FFF && s1 == 0x1FFF && t0 == 0x1FFF && t1 == 0x1FFF;
+         if ((s0 >= s1 || t0 >= t1) && !all_ones) goto error;
++        if (hout) {
++            uint16_t c[4];
++            memcpy(c, block + 8, 8);
++            for (int k = 0; k < 4; k++) c[k] = unorm16_to_half(c[k]);
++            for (int i = 0; i < texels; i++) memcpy(hout + 4 * i, c, 8);
++            return true;
++        }
+         uint8_t c[4] = {block[9], block[11], block[13], block[15]};  // top 8 bits of the UNORM16s
+         for (int i = 0; i < texels; i++) memcpy(out + 4 * i, c, 4);
+         return true;
+@@ -392,6 +539,8 @@ bool astc_decode_block(const uint8_t block[16], uint32_t bw, uint32_t bh, bool s
+     int pcount = (int)(b.lo >> 11 & 3) + 1;
+     int wcount = bm.wx * bm.wy;
+ 
++    uint8_t grid[2][80];
++    if (!out && !hout) goto modes;
+     // Weights, read backwards from the top of the block.
+     uint8_t raw[64];
+     Bits128 rev = {bitrev64(b.hi), bitrev64(b.lo)};
+@@ -399,7 +548,6 @@ bool astc_decode_block(const uint8_t block[16], uint32_t bw, uint32_t bh, bool s
+     if (bm.dual && pcount == 4) goto error;
+ 
+     const uint8_t *wt = wunq_data + wunq_off[bm.quant];
+-    uint8_t grid[2][80];
+     memset(grid, 0, sizeof grid);
+     if (bm.dual) {
+         for (int i = 0; i < wcount; i++) { grid[0][i] = wt[raw[2 * i]]; grid[1][i] = wt[raw[2 * i + 1]]; }
+@@ -407,6 +555,7 @@ bool astc_decode_block(const uint8_t block[16], uint32_t bw, uint32_t bh, bool s
+         for (int i = 0; i < wcount; i++) grid[0][i] = wt[raw[i]];
+     }
+ 
++modes:;
+     // Colour endpoint modes.
+     int cem[4];
+     int below = 128 - bm.wbits, high = 0;
+@@ -427,6 +576,10 @@ bool astc_decode_block(const uint8_t block[16], uint32_t bw, uint32_t bh, bool s
+             for (int i = 0; i < pcount; i++) cem[i] |= (int)(enc >> (2 + pcount + 2 * i) & 3);
+         }
+     }
++    if (!out && !hout) {
++        for (int i = 0; i < pcount; i++) if (cem_hdr(cem[i])) return true;
++        return false;
++    }
+     int ccount = 0;
+     for (int i = 0; i < pcount; i++) ccount += ((cem[i] >> 2) + 1) * 2;
+     if (ccount > 18) goto error;
+@@ -446,9 +599,14 @@ bool astc_decode_block(const uint8_t block[16], uint32_t bw, uint32_t bh, bool s
+     int ccs = bm.dual ? (int)rbits(&b, below - 2, 2) : -1;
+ 
+     // Endpoints, expanded to 16 bits.
+-    int ep[4][2][4];
++    int ep[4][2][4], lns[4] = {0, 0, 0, 0};
+     for (int p = 0, k = 0; p < pcount; p++) {
+         int *e0 = ep[p][0], *e1 = ep[p][1];
++        if (hout) {
++            lns[p] = unpack_endpoints_hdr(cem[p], cv + k, e0, e1);
++            k += ((cem[p] >> 2) + 1) * 2;
++            continue;
++        }
+         if (!unpack_endpoints(cem[p], cv + k, e0, e1)) {
+             static const int magenta[4] = {0xFF, 0x00, 0xFF, 0xFF};
+             memcpy(e0, magenta, sizeof magenta);
+@@ -477,8 +635,9 @@ bool astc_decode_block(const uint8_t block[16], uint32_t bw, uint32_t bh, bool s
+     int small = texels < 32;
+ 
+     uint8_t *o = out;
++    uint16_t *ho = hout;
+     for (uint32_t y = 0; y < bh; y++) {
+-        for (uint32_t x = 0; x < bw; x++, o += 4) {
++        for (uint32_t x = 0; x < bw; x++) {
+             int fs = xf[x], ft = yf[y];
+             int w11 = (fs * ft + 8) >> 4, w10 = fs - w11, w01 = ft - w11, w00 = 16 - fs - ft + w11;
+             int i0 = yi[y] + xi[x];
+@@ -491,16 +650,52 @@ bool astc_decode_block(const uint8_t block[16], uint32_t bw, uint32_t bh, bool s
+             const int *e0 = ep[p][0], *e1 = ep[p][1];
+             for (int c = 0; c < 4; c++) {
+                 int wc = c == ccs ? w[1] : w[0];
+-                o[c] = (uint8_t)((e0[c] * (64 - wc) + e1[c] * wc + 32) >> 14);  // >> 6, then top 8 bits
++                uint32_t v = (uint32_t)(e0[c] * (64 - wc) + e1[c] * wc + 32) >> 6;
++                if (hout) ho[c] = lns[p] > (c == 3) ? lns_to_half(v) : unorm16_to_half(v);
++                else o[c] = (uint8_t)(v >> 8);  // top 8 bits
+             }
++            if (hout) ho += 4; else o += 4;
+         }
+     }
+     return true;
+ 
+ error:
+-    fill_error(out, texels);
++    if (hout) {
++        static const uint16_t magenta[4] = {0x3C00, 0, 0x3C00, 0x3C00};
++        for (int i = 0; i < texels; i++) memcpy(hout + 4 * i, magenta, 8);
++    } else if (out) fill_error(out, texels);
++    return false;
++}
++bool astc_decode_block(const uint8_t block[16], uint32_t bw, uint32_t bh, bool srgb, uint8_t *out) {
++    return decode_block(block, bw, bh, srgb, out, NULL);
++}
++bool astc_decode_block_hdr(const uint8_t block[16], uint32_t bw, uint32_t bh, uint16_t *out) {
++    return decode_block(block, bw, bh, false, NULL, out);
++}
++bool astc_blocks_hdr(const uint8_t *blocks, size_t n, uint32_t bw, uint32_t bh) {
++    for (size_t i = 0; i < n; i++, blocks += 16) {
++        uint64_t lo;
++        memcpy(&lo, blocks, 8);
++        // (quick no: a single partition with an LDR mode, the usual block)
++        if ((lo & 0x1FF) != 0x1FC && !(lo >> 11 & 3) && !cem_hdr((int)(lo >> 13 & 0xF))) continue;
++        if (decode_block(blocks, bw, bh, false, NULL, NULL)) return true;
++    }
+     return false;
+ }
++void astc_decode_hdr_rows(const uint8_t *blocks, uint32_t width, uint32_t height, uint32_t bw, uint32_t bh, uint16_t *out,
++                          uint32_t j0, uint32_t j1) {
++    if (bw < 4 || bh < 4 || bw > 12 || bh > 12) return;
++    uint32_t bx = (width + bw - 1) / bw, by = (height + bh - 1) / bh;
++    if (j1 > by) j1 = by;
++    uint16_t tmp[12 * 12 * 4];
++    for (uint32_t j = j0; j < j1; j++)
++        for (uint32_t i = 0; i < bx; i++) {
++            uint32_t x0 = i * bw, y0 = j * bh;
++            uint32_t cw = width - x0 < bw ? width - x0 : bw, ch = height - y0 < bh ? height - y0 : bh;
++            astc_decode_block_hdr(blocks + 16 * ((size_t)j * bx + i), bw, bh, tmp);
++            for (uint32_t y = 0; y < ch; y++) memcpy(out + ((size_t)(y0 + y) * width + x0) * 4, tmp + y * bw * 4, cw * 8);
++        }
++}
+ 
+ // Block rows [j0, j1) only.
+ void astc_decode_ldr_rows(const uint8_t *blocks, uint32_t width, uint32_t height, uint32_t bw, uint32_t bh,
+diff --git a/runtime/nvn/astc.h b/runtime/nvn/astc.h
+--- a/runtime/nvn/astc.h
++++ b/runtime/nvn/astc.h
+@@ -3,6 +3,7 @@
+ #pragma once
+ #include <stdbool.h>
+ #include <stdint.h>
++#include <stddef.h>
+ 
+ // blocks: row-major 16-byte blocks covering ceil(width/bw) x ceil(height/bh).
+ // rgba_out: width*height*4 bytes, tightly packed rows. Values are the 8-bit UNORM results (no sRGB
+@@ -15,3 +16,10 @@ void astc_decode_ldr(const uint8_t *blocks, uint32_t width, uint32_t height, uin
+ 
+ // One block -> bw*bh*4 bytes (rows of bw texels). Returns false for an error block (output magenta).
+ bool astc_decode_block(const uint8_t block[16], uint32_t bw, uint32_t bh, bool srgb, uint8_t *rgba_out);
++
++// HDR content (Unity light maps and reflection cubes: UNORM formats with HDR endpoint modes, which the Switch's GPU
++// decodes) -> RGBA16F, width*height*8 bytes. LDR blocks decode too. astc_blocks_hdr: does any of n blocks use an HDR mode?
++bool astc_blocks_hdr(const uint8_t *blocks, size_t n, uint32_t bw, uint32_t bh);
++bool astc_decode_block_hdr(const uint8_t block[16], uint32_t bw, uint32_t bh, uint16_t *out);
++void astc_decode_hdr_rows(const uint8_t *blocks, uint32_t width, uint32_t height, uint32_t bw, uint32_t bh, uint16_t *out,
++                          uint32_t j0, uint32_t j1);
+diff --git a/runtime/nvn/cmdbuf.c b/runtime/nvn/cmdbuf.c
+--- a/runtime/nvn/cmdbuf.c
++++ b/runtime/nvn/cmdbuf.c
+@@ -334,7 +334,7 @@ static CmdRec *record_copy(Cpu *c, uint32_t op, int arg, uint32_t len) {
+ NVN(nvnCommandBufferBindProgram) {
+     Snap s = snap(c);
+     CmdRec *r = record(c, CMD_BIND_PROGRAM, 0, &s);
+-    r->x[0] = (uint64_t)(uintptr_t)HOST(NvnProgram, s.x[1]);  // host program
++    r->x[0] = s.x[1] ? (uint64_t)(uintptr_t)HOST(NvnProgram, s.x[1]) : 0;  // host program (NULL: the stages in x[1] unbound)
+ }
+ NVN(nvnCommandBufferBindBlendState) { record_copy(c, CMD_BIND_BLEND, 1, 8); }
+ NVN(nvnCommandBufferBindChannelMaskState) { record_copy(c, CMD_BIND_CHANNEL_MASK, 1, 4); }
+diff --git a/runtime/nvn/nvn.h b/runtime/nvn/nvn.h
+--- a/runtime/nvn/nvn.h
++++ b/runtime/nvn/nvn.h
+@@ -36,6 +36,7 @@ typedef struct NvnTexture {
+     uint64_t addr;  // guest address of texel storage
+     NvnPool *pool;
+     uint64_t pool_offset;
++    uint64_t guest_pool;   // the NVNmemoryPool* the builder was given (nvnTextureGetMemoryPool)
+     void *backend;  // renderer-side texture
+     uint64_t debug_id;
+     char label[64];
+@@ -121,6 +122,7 @@ typedef struct NvnProgram {
+     NvnShaderStage stages[6];
+     uint32_t stage_mask;
+     void *backend;
++    uint32_t serial;          // unique per nvnProgramSetShaders (exec.c bind_stages)
+ } NvnProgram;
+ 
+ typedef struct NvnWindow {
+diff --git a/runtime/nvn/objects.c b/runtime/nvn/objects.c
+--- a/runtime/nvn/objects.c
++++ b/runtime/nvn/objects.c
+@@ -1,4 +1,5 @@
+ // NVN objects, builders, and state objects (everything except command recording).
++#include <pthread.h>
+ #include <stdatomic.h>
+ #include "../totk_version.h"
+ #include <stddef.h>
+@@ -669,6 +670,7 @@ static NvnTexture *texture_from_builder(uint64_t b) {
+     t->ds_mode = G(uint32_t, b, 0x2C);
+     t->stride = G(uint64_t, b, 0x30);
+     uint64_t pool = G(uint64_t, b, 0x38);
++    t->guest_pool = pool;
+     t->pool = pool ? HOST(NvnPool, pool) : NULL;
+     if (t->pool) pool_ref(t->pool);   // (kept while the texture is: see NvnPool.refs)
+     t->pool_offset = G(uint64_t, b, 0x40);
+@@ -679,6 +681,7 @@ static NvnTexture *texture_from_builder(uint64_t b) {
+ }
+ uint64_t vk_preupload_next_id(void) { return next_debug_id; }   // (vulkan/preupload.c: textures made after a load's end)
+ 
++static int tex_log(void) { static int v = -1; if (v < 0) v = getenv("UN_TEXLOG") != NULL; return v; }
+ NVN(nvnTextureInitialize) {
+     NvnTexture *t = texture_from_builder(A(1));
+     if (t->flags & 2)
+@@ -710,6 +713,8 @@ NVN(nvnTextureInitialize) {
+             }
+         }
+     }
++    if (tex_log()) LOG("[texlog] init %llx host %p %ux%u fmt %#x flags %#x target %u pool %llx+%llx lr %llx\n", (unsigned long long)A(0), t, t->width, t->height, t->format, t->flags, t->target, (unsigned long long)t->guest_pool, (unsigned long long)t->pool_offset, (unsigned long long)c->x[30]);
++    G(uint64_t, A(0), 8) = t->guest_pool;
+     SET_HOST(A(0), t);
+     RET(1);
+ }
+@@ -813,6 +818,7 @@ static void texture_finalize_locked(void *arg) {
+     backend_texture_destroyed(t); pool_unref(t->pool); free(t);
+ }
+ NVN(nvnTextureFinalize) {
++    if (tex_log()) LOG("[texlog] fini %llx host %p lr %llx\n", (unsigned long long)A(0), (void *)HOST(NvnTexture, A(0)), (unsigned long long)c->x[30]);
+     NvnTexture *t = HOST(NvnTexture, A(0));
+     SET_HOST(A(0), 0);
+     if (!t || t->zombie || t->fin_queued) return;  // (a second finalize, through a copy of the guest object)
+@@ -837,7 +843,12 @@ NVN(nvnTextureGetSwizzle) { for (int i = 0; i < 4; i++) *(uint32_t *)AP(1 + i) =
+ NVN(nvnTextureGetDepthStencilMode) { RET(TEX->ds_mode); }
+ NVN(nvnTextureGetStride) { RET(TEX->stride); }
+ NVN(nvnTextureGetTextureAddress) { RET(TEX->addr); }
+-NVN(nvnTextureGetMemoryPool) { RET(0); }
++// (a finalized texture still answers on the console, its fields stay in the guest object: the pool is kept in the object's second word.
++// Seen once, 2026-12-16: UnityGfxDeviceWorker asked a texture whose host half was gone)
++NVN(nvnTextureGetMemoryPool) {
++    if (TEX) RET(TEX->guest_pool);
++    else { LOG("[nvn] GetMemoryPool on a finalized texture %llx\n", (unsigned long long)A(0)); RET(G(uint64_t, A(0), 8)); }
++}
+ NVN(nvnTextureGetMemoryOffset) { RET(TEX->pool_offset); }
+ NVN(nvnTextureGetStorageSize) { RET(tegra_total_size(&TEX->layout)); }
+ NVN(nvnTextureGetDebugID) { RET(TEX->debug_id); }
+@@ -1189,16 +1200,58 @@ NVN(nvnProgramFinalize) { void *p = HOST(NvnProgram, A(0)); SET_HOST(A(0), 0); i
+ NVN(nvnProgramSetDebugLabel) { (void)c; }
+ NVN(nvnProgramSetSampleShading) { (void)c; }
+ NVN(nvnProgramSetSubroutineLinkage) { RET(1); }
++// UNITE (Unity) loads and frees shaders during play and reuses their memory, while the backend caches by code address and
++// translates later on its own threads: each distinct shader (code + constants + control) gets one permanent copy, whose
++// address then stands for its contents. Never freed: the game's whole shader set is small next to the textures.
++typedef struct { uint64_t hash; uint32_t n; uint8_t *code; } ShIntern;
++static ShIntern *g_shi; static uint32_t g_shi_cap, g_shi_n; static uint64_t g_shi_bytes;
++static pthread_mutex_t g_shi_mu = PTHREAD_MUTEX_INITIALIZER;
++#define SH_CTRL 0x760
++static uint64_t shi_hash(uint64_t h, const uint8_t *p, size_t n) {
++    for (; n >= 8; p += 8, n -= 8) { uint64_t w; memcpy(&w, p, 8); h = (h ^ w) * 0x9E3779B97F4A7C15ull; h ^= h >> 29; }
++    for (; n; p++, n--) h = (h ^ *p) * 0x100000001B3ull;
++    return h;
++}
++static uint8_t *shader_intern(const uint8_t *code, const uint8_t *control, uint32_t n) {
++    uint64_t h = shi_hash(shi_hash(n, code, n), control, SH_CTRL); if (!h) h = 1;
++    pthread_mutex_lock(&g_shi_mu);
++    if (g_shi_n * 2 >= g_shi_cap) {
++        uint32_t nc = g_shi_cap ? g_shi_cap * 2 : 8192; ShIntern *t = calloc(nc, sizeof *t);
++        for (uint32_t i = 0; i < g_shi_cap; i++) if (g_shi[i].hash) { uint32_t s = (uint32_t)g_shi[i].hash & (nc - 1); while (t[s].hash) s = (s + 1) & (nc - 1); t[s] = g_shi[i]; }
++        free(g_shi); g_shi = t; g_shi_cap = nc;
++    }
++    uint32_t s = (uint32_t)h & (g_shi_cap - 1);
++    for (; g_shi[s].hash; s = (s + 1) & (g_shi_cap - 1))
++        if (g_shi[s].hash == h && g_shi[s].n == n && !memcmp(g_shi[s].code, code, n)) { uint8_t *r = g_shi[s].code; pthread_mutex_unlock(&g_shi_mu); return r; }
++    uint32_t pad = (n + 0xFFF) & ~0xFFFu;   // (slack: a translator read past the end stays inside the copy)
++    uint8_t *m = _aligned_malloc(pad + 0x1000, 256); memset(m, 0, pad + 0x1000);
++    memcpy(m, code, n); memcpy(m + pad, control, SH_CTRL);
++    g_shi[s] = (ShIntern){h, n, m}; g_shi_n++; g_shi_bytes += pad + 0x1000;
++    if (!(g_shi_n & (g_shi_n - 1))) LOG("[nvn] %u distinct shaders kept, %.1f MB\n", g_shi_n, g_shi_bytes / 1048576.0);
++    pthread_mutex_unlock(&g_shi_mu);
++    return m;
++}
+ static void set_shaders(Cpu *c, int stride) {
+     NvnProgram *p = HOST(NvnProgram, A(0));
+     int n = (int)A(1);
+     const uint8_t *data = AP(2);  // NVNshaderData[n] = {u64 data (GPU addr), const void* control}
++    static uint32_t serials;
++    p->serial = __atomic_add_fetch(&serials, 1, __ATOMIC_RELAXED);
+     memset(p->stages, 0, sizeof p->stages);
+     p->stage_mask = 0;
+     p->backend = NULL;
+     for (int i = 0; i < n; i++) {
+         uint64_t code = *(uint64_t *)(data + i * stride);
+         const uint8_t *control = (const uint8_t *)(uintptr_t) * (uint64_t *)(data + i * stride + 8);
++        const uint32_t co = *(const uint32_t *)(control + 0x700), cs = *(const uint32_t *)(control + 0x6FC);
++        static int told;
++        if (told++ < 6) LOG("[nvn] shader: code %llx magic %08x sph %08x const +%x size %x | ctl %08x %08x | 6f0: %08x %08x %08x\n", (unsigned long long)code,
++                            *(uint32_t *)(uintptr_t)code, *(uint32_t *)(uintptr_t)(code + 0x30), co, cs, *(const uint32_t *)control, *(const uint32_t *)(control + 4),
++                            *(const uint32_t *)(control + 0x6f0), *(const uint32_t *)(control + 0x6f4), *(const uint32_t *)(control + 0x6f8));
++        if (co && co < 0x400000 && cs <= 0x10000) {
++            uint8_t *k = shader_intern((const uint8_t *)(uintptr_t)code, control, co + cs);
++            code = (uint64_t)(uintptr_t)k; control = k + ((co + cs + 0xFFF) & ~0xFFFu);
++        }
+         // stage from the Maxwell shader program header (after the 0x30-byte NVN header)
+         uint32_t sph0 = *(uint32_t *)(uintptr_t)(code + 0x30);
+         uint32_t stage;
+diff --git a/runtime/nvn/maxwell/translate.c b/runtime/nvn/maxwell/translate.c
+--- a/runtime/nvn/maxwell/translate.c
++++ b/runtime/nvn/maxwell/translate.c
+@@ -697,11 +697,16 @@ static bool emit_half(Ctx *c, uint64_t w) {
+         return true;
+     }
+     // ---- HSETP2 / HSET2 (reg forms)
+-    if ((op & 0xfff8) == 0x5d20 || (op & 0xfff8) == 0x5d18) {
+-        bool setp = (op & 0xfff8) == 0x5d20;
++    // cbuf (7e80/7c80) and immediate (7e00/7c00) forms: compare op at 49, H_AND / BF at 53 (Eden half_floating_point_set*.cpp)
++    int sform = (op & 0xfff8) == 0x5d20 || (op & 0xfff8) == 0x5d18 ? 0 : (op & 0xfc80) == 0x7c80 ? 1 : (op & 0xfc80) == 0x7c00 ? 2 : -1;
++    if (sform >= 0) {
++        bool setp = sform ? (op & 0xfe00) == 0x7e00 : (op & 0xfff8) == 0x5d20;
+         const char *x = HS(R(a), (int)bits(w, 47, 2), bits(w, 43, 1), bits(w, 44, 1));
+-        const char *y = HS(R((int)bits(w, 20, 8)), (int)bits(w, 28, 2), bits(w, 31, 1), bits(w, 30, 1));
+-        int cop = (int)bits(w, 35, 4), bop = (int)bits(w, 45, 2);
++        const char *y;
++        if (sform == 0) y = HS(R((int)bits(w, 20, 8)), (int)bits(w, 28, 2), bits(w, 31, 1), bits(w, 30, 1));
++        else if (sform == 1) y = HS(cbuf_ref(c, (int)bits(w, 34, 5), bits(w, 20, 14) * 4, NULL, cb), 1, bits(w, 56, 1), setp && bits(w, 54, 1));
++        else { sprintf(ib, "0x%08xu", himm(w)); y = HS(ib, 0, false, false); }
++        int cop = (int)bits(w, sform ? 49 : 35, 4), bop = (int)bits(w, 45, 2);
+         const char *pp = P((int)bits(w, 39, 3), bits(w, 42, 1));
+         char lx[512], ly[512];
+         sp(&c->body, "    { float2 hx_ = %s, hy_ = %s; bool pp = %s;\n", x, y, pp);
+@@ -710,12 +715,12 @@ static bool emit_half(Ctx *c, uint64_t w) {
+         sp(&c->body, "      bool l = %s, h = %s;\n", lx, ly);
+         if (setp) {
+             int pa = (int)bits(w, 3, 3), pb = (int)bits(w, 0, 3);
+-            bool hand = bits(w, 49, 1);
++            bool hand = bits(w, sform ? 53 : 49, 1);
+             if (hand) sp(&c->body, "      l = l && h; h = !l;\n");
+             if (pa != PT) { c->pred_used[pa] = 1; sp(&c->body, "      p%d = l %s pp;\n", pa, bool_op(bop)); }
+             if (pb != PT) { c->pred_used[pb] = 1; sp(&c->body, "      p%d = h %s pp;\n", pb, bool_op(bop)); }
+         } else {
+-            bool bf = bits(w, 49, 1);
++            bool bf = bits(w, sform ? 53 : 49, 1);
+             if (d != RZ) {
+                 c->reg_used[d] = 1;
+                 sp(&c->body, "      l = l %s pp; h = h %s pp;\n", bool_op(bop), bool_op(bop));
+diff --git a/runtime/nvn/vulkan/exec.c b/runtime/nvn/vulkan/exec.c
+--- a/runtime/nvn/vulkan/exec.c
++++ b/runtime/nvn/vulkan/exec.c
+@@ -5078,12 +5078,7 @@ static void dyn_end(void) {
+ // The polygon offset (f: NVN's factor, units, clamp); unorm: the units in D24's 2^-24 on a D32F attachment (FORCE_UNORM)
+ static void set_depth_bias(VkCommandBuffer cb, const float f[3], bool unorm) {
+     if (!unorm) { vkCmdSetDepthBias(cb, f[1], f[2], f[0]); return; }
+-    const VkDepthBiasRepresentationInfoEXT rep = {.sType = VK_STRUCTURE_TYPE_DEPTH_BIAS_REPRESENTATION_INFO_EXT,
+-                                                  .depthBiasRepresentation = VK_DEPTH_BIAS_REPRESENTATION_LEAST_REPRESENTABLE_VALUE_FORCE_UNORM_EXT,
+-                                                  .depthBiasExact = g_vk.dbias_exact};
+-    const VkDepthBiasInfoEXT bi = {.sType = VK_STRUCTURE_TYPE_DEPTH_BIAS_INFO_EXT, .pNext = &rep,
+-                                   .depthBiasConstantFactor = f[1], .depthBiasClamp = f[2], .depthBiasSlopeFactor = f[0]};
+-    g_vk.set_bias2(cb, &bi);
++    q_set_bias2(cb, f);
+ }
+ // Fixed-function state that isn't part of a pipeline is set explicitly on every bind (it persists across pipelines).
+ static void dyn_defaults(VkCommandBuffer cb) {
+@@ -15861,6 +15856,39 @@ static bool oqa_has(uint64_t a) {
+     for (unsigned i = 0; i < oqa_n; i++) if (oqa_tab[i] == a) return true;
+     return false;
+ }
++// BindProgram(program, stages): only the named stages change (UNITE binds its vertex and fragment programs one after the
++// other; NULL unbinds). The backend draws with whole programs: each distinct set of stages gets one, kept for good (the
++// serials are never reused, so neither is a freed program's entry).
++static struct { NvnShaderStage s[6]; uint32_t ser[6]; } g_stb;
++static NvnProgram *bind_stages(const NvnProgram *np, uint32_t mask) {
++    for (int i = 0; i < 6; i++) {
++        if (!(mask >> i & 1)) continue;
++        bool has = np && np->stage_mask >> i & 1;
++        g_stb.ser[i] = has ? np->serial : 0;
++        if (has) g_stb.s[i] = np->stages[i]; else memset(&g_stb.s[i], 0, sizeof g_stb.s[i]);
++    }
++    uint32_t key[6], sm = 0; uint64_t h = 0xcbf29ce484222325ull;
++    // a compute program changes no draw and the other way round: the key is the content address of each stage
++    uint64_t ka[6];
++    for (int i = 0; i < 6; i++) { key[i] = g_stb.ser[i]; ka[i] = key[i] ? g_stb.s[i].code_addr : 0; if (key[i]) sm |= 1u << i; h = (h ^ ka[i]) * 0x9E3779B97F4A7C15ull; h ^= h >> 31; }
++    if (!sm) return NULL;
++    static struct SE { uint64_t ka[6]; NvnProgram *p; } *tab; static uint32_t cap, n;
++    if (n * 2 >= cap) {
++        uint32_t nc = cap ? cap * 2 : 8192; struct SE *t = calloc(nc, sizeof *t);
++        for (uint32_t i = 0; i < cap; i++) if (tab[i].p) {
++            uint64_t g = 0xcbf29ce484222325ull; for (int k = 0; k < 6; k++) { g = (g ^ tab[i].ka[k]) * 0x9E3779B97F4A7C15ull; g ^= g >> 31; }
++            uint32_t s = (uint32_t)g & (nc - 1); while (t[s].p) s = (s + 1) & (nc - 1); t[s] = tab[i];
++        }
++        free(tab); tab = t; cap = nc;
++    }
++    uint32_t s = (uint32_t)h & (cap - 1);
++    for (; tab[s].p; s = (s + 1) & (cap - 1)) if (!memcmp(tab[s].ka, ka, sizeof ka)) return tab[s].p;
++    NvnProgram *p = calloc(1, sizeof *p);
++    memcpy(p->stages, g_stb.s, sizeof p->stages); p->stage_mask = sm; p->serial = 0;
++    memcpy(tab[s].ka, ka, sizeof ka); tab[s].p = p; n++;
++    if (!(n & (n - 1))) LOG("[nvn] %u shader combinations\n", n);
++    return p;
++}
+ static void exec_list(uint64_t handle, int depth) {
+     if (!depth && ind_log()) {
+         if (ind_lists && ind_lists % 60 == 0) {
+@@ -15920,7 +15948,12 @@ static void exec_list(uint64_t handle, int depth) {
+             for (uint64_t i = 0; i < r->x[0] && depth < 8; i++) exec_list(h[i], depth + 1);
+             break;
+         }
+-        case CMD_BIND_PROGRAM: if (st.program != (NvnProgram *)(uintptr_t)r->x[0]) bind_gen_all(); st.program = (NvnProgram *)(uintptr_t)r->x[0]; break;
++        case CMD_BIND_PROGRAM: {
++            NvnProgram *bp = bind_stages((const NvnProgram *)(uintptr_t)r->x[0], (uint32_t)r->x[1]);
++            if (st.program != bp) bind_gen_all();
++            st.program = bp;
++            break;
++        }
+         case CMD_BIND_BLEND: {
+             uint8_t *b = x;
+             if (memcmp(st.blend[b[0] & 7], b, 8) && (!pk_narrow() || (st.color_state[0] >> (b[0] & 7)) & 1)) PK_BUMP(PKB_BLEND);
+diff --git a/runtime/nvn/vulkan/shim_win.c b/runtime/nvn/vulkan/shim_win.c
+--- a/runtime/nvn/vulkan/shim_win.c
++++ b/runtime/nvn/vulkan/shim_win.c
+@@ -766,7 +766,9 @@ static LRESULT CALLBACK wndproc(HWND h, UINT m, WPARAM w, LPARAM l) {
+ // size, else Alt+Tab's; dpi 0: the system's.
+ static HICON app_icon(int small, UINT dpi) {
+     const int px = dpi ? GetSystemMetricsForDpi(small ? SM_CXSMICON : SM_CXICON, dpi) : GetSystemMetrics(small ? SM_CXSMICON : SM_CXICON);
+-    HICON i = (HICON)LoadImageW(GetModuleHandleW(NULL), MAKEINTRESOURCEW(1), IMAGE_ICON, px, px, LR_DEFAULTCOLOR);
++    const wchar_t *mine = _wgetenv(L"UN_ICON");   // (the player's choice, F10 > Game)
++    HICON i = mine && *mine ? (HICON)LoadImageW(NULL, mine, IMAGE_ICON, px, px, LR_LOADFROMFILE) : NULL;
++    if (!i) i = (HICON)LoadImageW(GetModuleHandleW(NULL), MAKEINTRESOURCEW(1), IMAGE_ICON, px, px, LR_DEFAULTCOLOR);
+     if (!i) {
+         wchar_t path[MAX_PATH];
+         DWORD n = GetModuleFileNameW(NULL, path, MAX_PATH);
+@@ -872,7 +874,10 @@ SDL_Window *SDL_CreateWindow(const char *title, int w, int h, SDL_WindowFlags fl
+     }
+     wchar_t wt[128];
+     MultiByteToWideChar(CP_UTF8, 0, title, -1, wt, 128);
+-    g_win.hwnd = CreateWindowExW(0, L"TotKRecomp", wt, style, x, y, r.right - r.left, r.bottom - r.top, NULL, NULL, inst, NULL);
++    const char *offs = getenv("UN_OFFSCREEN");   // (test runs: outside every monitor, no taskbar button, never activated)
++    const bool off = offs && *offs == '1';
++    if (off) { x = GetSystemMetrics(SM_XVIRTUALSCREEN) + GetSystemMetrics(SM_CXVIRTUALSCREEN) + 400; y = GetSystemMetrics(SM_YVIRTUALSCREEN); }
++    g_win.hwnd = CreateWindowExW(off ? WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW : 0, L"TotKRecomp", wt, style, x, y, r.right - r.left, r.bottom - r.top, NULL, NULL, inst, NULL);
+     if (!g_win.hwnd) { snprintf(g_err, sizeof g_err, "CreateWindowExW failed (%lu)", GetLastError()); return NULL; }
+     win_no_ime(g_win.hwnd);
+     {   // (CW_USEDEFAULT may have put it on a monitor of another DPI: the client size again, in pixels)
+@@ -917,7 +922,9 @@ bool SDL_ShowSimpleMessageBox(uint32_t flags, const char *title, const char *mes
+     MultiByteToWideChar(CP_UTF8, 0, title, -1, t, (int)strlen(title) + 1);
+     MultiByteToWideChar(CP_UTF8, 0, message, -1, m, (int)strlen(message) + 1);
+     UINT icon = flags & SDL_MESSAGEBOX_ERROR ? MB_ICONERROR : flags & SDL_MESSAGEBOX_WARNING ? MB_ICONWARNING : MB_ICONINFORMATION;
+-    int r = MessageBoxW(NULL, m, t, MB_OK | icon | MB_SETFOREGROUND | MB_TOPMOST);
++    const char *offs = getenv("UN_OFFSCREEN");   // (a test run shows no box)
++    if (offs && *offs == '1') fprintf(stderr, "[box] %s: %s\n", title, message);
++    int r = offs && *offs == '1' ? 1 : MessageBoxW(NULL, m, t, MB_OK | icon | MB_SETFOREGROUND | MB_TOPMOST);
+     free(t); free(m);
+     return r != 0;
+ }
+diff --git a/runtime/nvn/vulkan/textures.c b/runtime/nvn/vulkan/textures.c
+--- a/runtime/nvn/vulkan/textures.c
++++ b/runtime/nvn/vulkan/textures.c
+@@ -26,6 +26,12 @@
+ #include "../astc.h"
+ #include <stdatomic.h>
+ static void astc_decode_par(const uint8_t *blocks, uint32_t w, uint32_t h, uint32_t bw, uint32_t bh, bool srgb, uint8_t *out);
++#define ASTC_CHUNK_ROWS 4
++typedef struct { const uint8_t *blocks; uint8_t *out; uint32_t w, h, bw, bh, by, nchunk; bool srgb;
++                 const uint8_t *src; bool linear; uint64_t stride; uint32_t bx, bh_log2, bd_log2;
++                 uint8_t kind; uint32_t bpb, rows; uint64_t *hslot, hn; bool hdr; } AstcJob;
++static bool astc_par_on(void);
++static void astc_job_run(AstcJob j);
+ static bool astc_decode_par_src(const uint8_t *src, bool linear, uint64_t stride, uint32_t wb, uint32_t hb, uint32_t bh_log2,
+                                 uint32_t bd_log2, uint32_t w, uint32_t h, uint32_t bw, uint32_t bh, bool srgb, uint8_t *out);
+ #include "../shim/las.h"  // TotK: was ../renderer.h
+@@ -1123,6 +1129,7 @@ static void create_image_(NvnTexture *t, TexBackend *b) {
+             // terrain's NrmTrs) at 24.5-34 dB, masks; BC3's colour block bends normals, so those stay RGBA8)
+             if (astc_bc3_on() && b->astc_srgb && (uint64_t)t->width * t->height >= 256 * 256)
+                 vf = b->astc_srgb ? VK_FORMAT_BC3_SRGB_BLOCK : VK_FORMAT_BC3_UNORM_BLOCK;
++            if (b->astc_hdr) vf = VK_FORMAT_R16G16B16A16_SFLOAT;   // (upload_texture_ saw HDR blocks)
+         } else {
+             static int nlog;
+             if (nlog++ < 20) LOG("[vk] format %d (nvn %#x) not supported: RGBA8 instead\n", vf, t->format);
+@@ -1176,6 +1183,7 @@ static void create_image_(NvnTexture *t, TexBackend *b) {
+     vma_shim_tag = 0;
+     vma_shim_cold = 0;
+     b->format = vf;
++    b->astc_hdr = b->astc_bw && vf == VK_FORMAT_R16G16B16A16_SFLOAT;
+     b->astc_bc3 = b->astc_bw && (vf == VK_FORMAT_BC3_UNORM_BLOCK || vf == VK_FORMAT_BC3_SRGB_BLOCK);   // (not after the RGBA8 fallback)
+     b->usage = ci.usage;
+     b->cflags = ci.flags;
+@@ -3496,6 +3504,7 @@ static VkBufferImageCopy bc_region(VkDeviceSize off, uint32_t w, uint32_t h, VkE
+ static bool ag_level(VkCommandBuffer cb, AgBatch *bt, const uint8_t *src, bool linear, uint32_t stride, const LevelLayout *l,
+                      const TexBackend *b, uint32_t lv, uint32_t layer) {
+     uint32_t nblk = l->wb * l->hb;
++    if (b->astc_hdr) return false;   // (the shader decodes to RGBA8)
+     if (l->block_depth_log2 || (linear && (stride & 3)) || (nblk + 63) / 64 > 65535) return false;
+     uint32_t rows = 8u << l->block_height_log2;  // block-linear: whole GOB blocks, rows of (wb * 16 + 63) / 64 GOBs
+     uint64_t n = linear ? (uint64_t)(l->hb - 1) * stride + l->wb * 16 : (uint64_t)((l->wb * 16 + 63) / 64) * 64 * ((l->hb + rows - 1) / rows * rows);
+@@ -3989,6 +3998,19 @@ static void upload_texture_(NvnTexture *t, TexBackend *b) {
+     }
+     // unsupported format: nothing sensible to copy
+     if (b->format != mf.vf && !b->astc_bw && !(mf.vf == VK_FORMAT_S8_UINT && b->aspect == VK_IMAGE_ASPECT_STENCIL_BIT)) return;
++    if (b->astc_bw && !b->astc_srgb && !b->astc_hdr && b->samples <= 1 && !b->gpu_owned && !((uintptr_t)mem & 15) &&
++        astc_blocks_hdr(mem, total / 16, b->astc_bw, b->astc_bh)) {
++        // HDR endpoint modes (the Switch's GPU decodes them to half floats): the image is made again as RGBA16F
++        extern uint32_t vk_view_gen;
++        destroy_image(b);
++        b->astc_hdr = true;
++        create_image(t, b);
++        vk_view_gen++;
++        static int nlog;
++        if (nlog++ < 24)
++            LOG("[tex] HDR ASTC: %ux%u fmt %#x target %u levels %u layers %u, RGBA16F\n", t->width, t->height, t->format, t->target,
++                t->layout.levels, t->layout.layers);
++    }
+     uint64_t uc0 = __rdtsc();
+     bool inl;
+     VkCommandBuffer cb = up_cmd(b, &inl);
+@@ -4004,6 +4026,21 @@ static void upload_texture_(NvnTexture *t, TexBackend *b) {
+             LevelLayout l = tegra_level(&t->layout, lv);
+             if (b->astc_bw) {  // blocks -> linear block rows -> RGBA8 texels
+                 const uint8_t *src = (const uint8_t *)(uintptr_t)t->addr + layer * layer_size + l.offset;
++                if (b->astc_hdr) {
++                    uint8_t *blocks = malloc((uint64_t)l.wb * l.hb * 16);
++                    if (!blocks) { level_skipped("ASTC", l.w, l.h); continue; }
++                    if (linear) for (uint32_t y = 0; y < l.hb; y++) memcpy(blocks + (uint64_t)y * l.wb * 16, src + (uint64_t)y * t->stride, l.wb * 16);
++                    else if (!deswizzle_par(src, blocks, l.wb, l.hb, 16, l.block_height_log2, l.block_depth_log2))
++                        tegra_deswizzle(src, blocks, l.wb, l.hb, 1, 16, l.block_height_log2, l.block_depth_log2);
++                    vk_up_kind = 4; VkSpan s = vk_transient((uint64_t)l.w * l.h * 8, 16); vk_up_kind = 0;
++                    if (astc_par_on())   // (chunks of rows over the pool, as the RGBA8 decode)
++                        astc_job_run((AstcJob){.blocks = blocks, .out = s.ptr, .w = l.w, .h = l.h, .bw = b->astc_bw, .bh = b->astc_bh, .by = l.hb,
++                                               .nchunk = (l.hb + ASTC_CHUNK_ROWS - 1) / ASTC_CHUNK_ROWS, .hdr = true});
++                    else astc_decode_hdr_rows(blocks, l.w, l.h, b->astc_bw, b->astc_bh, (uint16_t *)s.ptr, 0, UINT32_MAX);
++                    free(blocks);
++                    astc_copy_level(cb, s, &l, b, lv, layer);
++                    continue;
++                }
+                 if (!(b->tp > 0 && layer == 0)) {   // (texpatch works on the level copy: those keep the path below)
+                     if (ag_on() && ag_level(cb, &agb, src, linear, t->stride, &l, b, lv, layer)) continue;
+                     uint64_t ua0 = SDL_GetTicksNS();
+@@ -4978,7 +5015,7 @@ VkImageView vk_view(NvnTexture *t, const NvnTextureView *v, bool has_view, bool
+             // decoded ASTC (an RGBA8 image, or BC3 with compact textures; mutable): an sRGB / UNORM view of it keeps that
+             // reading of the texels
+             bool vs = v->format >= 0x87;
+-            if (vs != b->astc_srgb)
++            if (vs != b->astc_srgb && !b->astc_hdr)
+                 fmt = b->astc_bc3 ? (vs ? VK_FORMAT_BC3_SRGB_BLOCK : VK_FORMAT_BC3_UNORM_BLOCK) : vs ? VK_FORMAT_R8G8B8A8_SRGB : VK_FORMAT_R8G8B8A8_UNORM;
+             static uint32_t seen[32];
+             static int nseen;
+@@ -5227,16 +5264,12 @@ static VkCompareOp compare_op(uint32_t f) {
+ // holds the job (the job is static and reused). astc_decode_block keeps no state between calls, so blocks decode
+ // independently.
+ #define ASTC_PAR_MIN 4096
+-#define ASTC_CHUNK_ROWS 4
+ // src set: each chunk reads its block rows from the guest storage itself (linear rows at `stride`, or block-linear,
+ // deswizzled per chunk), so neither a whole-level copy nor its deswizzle pass runs on the render thread. kind: 0 the
+ // ASTC decode above; 1 block rows of a depth-1 level deswizzled into `out` (`rows` per chunk, `bpb` bytes per block);
+ // 2 hash_tex's 1 MB chunks of `src` (`hn` bytes) into hslot[chunk]. Workers only read guest memory and write `out`
+ // ranges the render thread allocated before the job, or their own hslot: no ring head / tail, no flush, no b->* field,
+ // no command recording.
+-typedef struct { const uint8_t *blocks; uint8_t *out; uint32_t w, h, bw, bh, by, nchunk; bool srgb;
+-                 const uint8_t *src; bool linear; uint64_t stride; uint32_t bx, bh_log2, bd_log2;
+-                 uint8_t kind; uint32_t bpb, rows; uint64_t *hslot, hn; } AstcJob;
+ #define TEXH_CHUNK_LOG2 20
+ static bool tex_par_check(void);
+ static void tex_par_check_note(const char *what, bool same);
+@@ -5272,7 +5305,8 @@ static void astc_run_chunks(const AstcJob *j) {
+             else tegra_deswizzle_rows(j->src, aq_tl, j->bx, j->by, 16, j->bh_log2, j->bd_log2, j0, j1);
+             // (astc_decode_ldr_rows indexes blocks from row 0: a base whose row j0 is the chunk's first row)
+             astc_decode_ldr_rows(aq_tl - (ptrdiff_t)j0 * j->bx * 16, j->w, j->h, j->bw, j->bh, j->srgb, j->out, j0, j1);
+-        } else astc_decode_ldr_rows(j->blocks, j->w, j->h, j->bw, j->bh, j->srgb, j->out, j0, j1);
++        } else if (j->hdr) astc_decode_hdr_rows(j->blocks, j->w, j->h, j->bw, j->bh, (uint16_t *)j->out, j0, j1);
++        else astc_decode_ldr_rows(j->blocks, j->w, j->h, j->bw, j->bh, j->srgb, j->out, j0, j1);
+         atomic_fetch_add(&aq_done, 1);
+     }
+ }
+diff --git a/runtime/nvn/vulkan/vk.h b/runtime/nvn/vulkan/vk.h
+--- a/runtime/nvn/vulkan/vk.h
++++ b/runtime/nvn/vulkan/vk.h
+@@ -116,6 +116,7 @@ typedef struct TexBackend {
+     uint32_t pending_w, pending_h, pending_stride;
+     uint8_t astc_bw, astc_bh;  // ASTC without GPU support: decoded to RGBA8 on upload (runtime/nvn/astc.c)
+     bool astc_srgb;
++    bool astc_hdr;       // ... its blocks use HDR modes (Unity light maps, reflection cubes): an RGBA16F image
+     bool astc_bc3;       // ... and then encoded to BC3 (graphics.compact_textures, low VRAM: textures.c astc_bc3_on)
+     int tp;              // runtime/nvn/texpatch.c: 0 not checked yet, -1 none, else known UI texture + 1
+     uint32_t tp_gen;     // texpatch_generation() it was last uploaded with
+diff --git a/runtime/nvn/vulkan/vkq.h b/runtime/nvn/vulkan/vkq.h
+--- a/runtime/nvn/vulkan/vkq.h
++++ b/runtime/nvn/vulkan/vkq.h
+@@ -24,6 +24,7 @@ void q_vkCmdSetViewport(VkCommandBuffer, uint32_t, uint32_t, const VkViewport *)
+ void q_vkCmdSetScissor(VkCommandBuffer, uint32_t, uint32_t, const VkRect2D *);
+ void q_vkCmdSetBlendConstants(VkCommandBuffer, const float[4]);
+ void q_vkCmdSetDepthBias(VkCommandBuffer, float, float, float);
++void q_set_bias2(VkCommandBuffer, const float f[3]);   // the offset in D24 units (FORCE_UNORM), in the queue like every other command
+ void q_vkCmdSetDepthBiasEnable(VkCommandBuffer, VkBool32);
+ void q_vkCmdSetDepthTestEnable(VkCommandBuffer, VkBool32);
+ void q_vkCmdSetDepthWriteEnable(VkCommandBuffer, VkBool32);
+diff --git a/runtime/nvn/vulkan/vkq_impl.h b/runtime/nvn/vulkan/vkq_impl.h
+--- a/runtime/nvn/vulkan/vkq_impl.h
++++ b/runtime/nvn/vulkan/vkq_impl.h
+@@ -12,7 +12,7 @@ enum {
+     QOP_VIEWPORT, QOP_SCISSOR, QOP_BLENDC, QOP_DBIAS, QOP_DBIAS_EN, QOP_DTEST, QOP_DWRITE, QOP_DCMP, QOP_STEST, QOP_SOP, QOP_SCMASK,
+     QOP_SWMASK, QOP_SREF, QOP_CULL, QOP_FRONT, QOP_TOPO, QOP_RESTART, QOP_BEGINR, QOP_ENDR, QOP_BARRIER, QOP_CPBUF, QOP_CPIMG,
+     QOP_CPB2I, QOP_CPI2B, QOP_BLIT, QOP_RESOLVE, QOP_CLRCOL, QOP_CLRDS, QOP_CLRATT, QOP_QRESET, QOP_TS, QOP_FBL, QOP_SUBMIT,
+-    QOP_SETW, QOP_QBEGIN, QOP_QEND, QOP_MARK, QOP_FILL, QOP_CHECKPOINT
++    QOP_SETW, QOP_QBEGIN, QOP_QEND, QOP_MARK, QOP_FILL, QOP_CHECKPOINT, QOP_DBIAS2
+ };
+ typedef struct { uint32_t op, size; VkCommandBuffer cb; } QHdr;   // size: whole record, header included
+ static uint8_t *q_buf;
+@@ -219,6 +219,18 @@ void q_vkCmdSetBlendConstants(VkCommandBuffer cb, const float c[4]) {
+     if (!vkq_enabled()) { (vkCmdSetBlendConstants)(cb, c); return; }
+     QREC(QOP_BLENDC, cb, QF4); memcpy(a->f, c, 16); q_commit();
+ }
++static void bias2_now(VkCommandBuffer cb, const float f[3]) {
++    const VkDepthBiasRepresentationInfoEXT rep = {.sType = VK_STRUCTURE_TYPE_DEPTH_BIAS_REPRESENTATION_INFO_EXT,
++                                                  .depthBiasRepresentation = VK_DEPTH_BIAS_REPRESENTATION_LEAST_REPRESENTABLE_VALUE_FORCE_UNORM_EXT,
++                                                  .depthBiasExact = g_vk.dbias_exact};
++    const VkDepthBiasInfoEXT bi = {.sType = VK_STRUCTURE_TYPE_DEPTH_BIAS_INFO_EXT, .pNext = &rep,
++                                   .depthBiasConstantFactor = f[1], .depthBiasClamp = f[2], .depthBiasSlopeFactor = f[0]};
++    g_vk.set_bias2(cb, &bi);
++}
++void q_set_bias2(VkCommandBuffer cb, const float f[3]) {
++    if (!vkq_enabled()) { bias2_now(cb, f); return; }
++    QREC(QOP_DBIAS2, cb, QF4); a->f[0] = f[0]; a->f[1] = f[1]; a->f[2] = f[2]; q_commit();
++}
+ void q_vkCmdSetDepthBias(VkCommandBuffer cb, float c, float cl, float s) {
+     if (!vkq_enabled()) { (vkCmdSetDepthBias)(cb, c, cl, s); return; }
+     QREC(QOP_DBIAS, cb, QF4); a->f[0] = c; a->f[1] = cl; a->f[2] = s; q_commit();
+@@ -518,6 +530,7 @@ static void q_exec(const QHdr *h) {
+     case QOP_SCISSOR: { const QArr *a = p; (vkCmdSetScissor)(cb, a->first, a->n, (const VkRect2D *)a->p); break; }
+     case QOP_BLENDC: { const QF4 *a = p; (vkCmdSetBlendConstants)(cb, a->f); break; }
+     case QOP_DBIAS: { const QF4 *a = p; (vkCmdSetDepthBias)(cb, a->f[0], a->f[1], a->f[2]); break; }
++    case QOP_DBIAS2: bias2_now(cb, ((const QF4 *)p)->f); break;
+     case QOP_DBIAS_EN: (vkCmdSetDepthBiasEnable)(cb, ((const QV *)p)->v[0]); break;
+     case QOP_DTEST: (vkCmdSetDepthTestEnable)(cb, ((const QV *)p)->v[0]); break;
+     case QOP_DWRITE: (vkCmdSetDepthWriteEnable)(cb, ((const QV *)p)->v[0]); break;

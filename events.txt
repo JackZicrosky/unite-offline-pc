@@ -1,0 +1,11 @@
+# Days the game's calendar can go back to (F10 > Events): first day, number of days, name. Add your own lines.
+2021-10-20 18 Halloween in Mer Stadium
+2022-05-30 27 Catch 'Em
+2022-08-04 29 Pika Party
+2022-10-27 20 Halloween in Mer Stadium
+2022-12-01 25 Snowball Battle in Shivre City
+2022-12-31 3 Full-Fury Battle in Mer Stadium
+2023-02-27 7 Boss Rush
+2023-03-27 7 Boss Rush
+2024-12-05 27 Snowball Battle in Shivre City
+2024-12-18 7 Boss Rush

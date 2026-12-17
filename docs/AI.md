@@ -1,0 +1,50 @@
+# The bots
+
+**Two brains.** The game's own bot brains (Easy, Normal, Difficult) fight, farm and score. `engine/runtime/unite_ai.cpp` sits on top: it gives each rank its level, makes bots answer callouts, and can
+(experimental, off) plan plays for the whole team.
+
+**Ranks**
+
+| Rank | the game's brain | hesitates | follows a callout | picks |
+|---|---|---|---|---|
+| Beginner | Easy | 50 % | 60 % | at random |
+| Great | Easy | 35 % | 75 % | mostly at random |
+| Expert | Normal | 22 % | 85 % | some plan |
+| Veteran | Normal | 12 % | 92 % | good, and against your favourites |
+| Ultra | Difficult | 5 % | 96 % | strong |
+| Master | Difficult | never | always | strongest answers |
+
+*Hesitates*: for moments of 0.4 s the bot keeps running but decides and attacks nothing. The numbers are in `ai-knowledge.txt`, with explanations, editable without building (for playing alone; with friends
+everyone uses the built-in values, because every PC has to decide alike).
+
+**No hidden help.** The original game secretly strengthens or weakens its bots by the score and by a level deficit, to keep matches close (its brains add the effects 1000569 to 1000573, 1000580, 1000581, 1000622
+and 1000623 to themselves). Here that is off, so ranks differ only in what bots do; F10 > Bots brings it back when you play alone. Two things remain from the original: Easy bots sometimes decide not to score while
+they are ahead, and bots get positions from the game itself instead of looking at a screen.
+
+**How much do ranks matter, measured?** Six fast test matches, four bots against four (December 2026, points half a minute before the end, knock-outs suffered):
+
+| | points | knocked out | winner |
+|---|---|---|---|
+| Beginner - Master | 357 - 475 | 19 - 5 | Master |
+| Master - Beginner | 602 - 179 | 3 - 38 | Master |
+| Beginner - Master | 281 - 498 | 21 - 4 | Master |
+| Beginner - Expert | 150 - 466 | 19 - 4 | Expert |
+| Master - Expert | 502 - 271 | 3 - 21 | Master |
+| Expert - Master | 386 - 441 | 14 - 16 | Expert, in the last seconds |
+
+Great, Veteran and Ultra were not measured on their own. Before the hidden help was removed, the rank made no difference at all: the same side won all seven control matches.
+
+**Team plays (experimental, off).** Bots of Great and above can plan together: objectives, stopping a score, helping, trading goals, the last two minutes. Against an equal team without it they lost 20 of 28 test
+matches, so it stays off until someone makes it better. `UN_AI_SKIP=5,6` leaves out single plays; see the reasons in the source.
+
+**Callouts** (the wheel on the minimap): attack, gather, retreat, defend and "on my way" are followed by teammates, more reliably the higher their rank.
+
+**Picks:** `ai-meta.txt` is a tier list (January 2025, the time of version 1.17.2) and a list of answers by role. Beginners ignore it, Masters follow it closely. Hidden enemy picks are never used:
+only a draft's visible picks, or your favourites from earlier matches.
+
+**Learning:** with *Bots get to know you* on, Veteran bots and above use a small file about you (favourite Pokemon, usual path, how often you fight, how much you carry before scoring). It stays on your PC, can be
+read, copied and deleted in F10 > Bots, and is not used when friends play with you.
+
+**Checking a change:** `tools/ranks.sh out.txt "master beginner" "beginner master"` (Git Bash) plays matches at about seven times the speed, off-screen and silent, on a separate test save.
+
+Sources for the strategy: pokemon.com's minute-by-minute guide, Game8, TheGamer, and 2025 World Championship reports; tier list: roonby.com, 10 January 2025.

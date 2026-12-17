@@ -1,0 +1,37 @@
+3a6b140 ResDReader.TryDecodeData
+3a6aaa0 ResDReader.TryDRead
+3bddcc0 LuaAPI.xluaL_loadbuffer
+5cf8a50 DebugLogHandler.Internal_Log
+5cf8b80 DebugLogHandler.LogException
+36f9f90 LMNLuaMgr.CustomLuaFileLoader
+21a6260 native AESDecryptBytes
+2282fb0 native luaL_loadbufferx
+3fc10c0 LogUtil.DebugForLogin
+3fc1120 LogUtil.SpecialLogForDebug
+3fc1270 LogUtil.Exception
+3fc15a0 LogUtil.Error
+3fc1a90 LogUtil.LuaError
+3fc1be0 LogUtil.Warn
+3fc1fd0 LogUtil.Debug
+3fc2270 LogUtil.Info
+3fc2120 LogUtil.LuaDebug
+3fc1e80 LogUtil.LuaWarn
+1bcf8f0 native GCloud log enabled
+1bcf940 native GCloud log
+3658f90 VersionUpdateMgr.HandleEventPufferInitResult
+365fc00 VersionUpdateMgr.DownLoadServerVersionFileForDLC_0
+22248a4 direct kernel call: connect to a named service
+22248b8 direct kernel call: close a handle
+22248c0 direct kernel call: system information
+23c7000 nn.ngc.ProfanityFilter.MaskProfanityWordsInText
+4a4c8c0 behaviac.Workspace.Load
+4dd4690 BehaviorTree.load_bson
+4dd4040 BehaviorTree.load_xml
+2da0650 LSignalCommunicateSys.OnHandleSignalCommunicate (a player's ping)
+2da27f0 LSignalCommunicateSys.RecvANewSignal
+29834d0 BehaviacAgent.BehaviacRunEmptyTick (every bot, every tick)
+4dc2fb0 behaviac.Agent.btsetcurrent
+2ce3290
+2cdc500
+2975190 BehaviacCommonAgent.AddSelfBuff (hidden help)
+2957a40 BehaviacCommonAgent.AddBuff (hidden help)
