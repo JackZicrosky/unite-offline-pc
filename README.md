@@ -54,6 +54,8 @@ Then start `Pokémon Unite.exe`. The first start makes a trainer; your save is i
 
 ## Known limits
 
+- Bots play with the game's own brains plus rank, paths, picks and callouts. Planning for the whole team exists but loses more than it wins, so it is off ([docs/AI.md](docs/AI.md)).
+- Event days open the event maps and dates; event missions, shops and prizes were not checked one by one.
 - Checked on one PC (Ryzen 5 5600X, RTX 3060). From a dump, `unpack` to `translate` and the server's tables were compared with the author's build and gave identical files;
   **the whole chain on a fresh PC has not been tried by anyone yet.**
 - Only version 1.17.2. Other versions have other addresses and will not build.

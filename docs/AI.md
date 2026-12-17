@@ -40,6 +40,9 @@ matches, so it stays off until someone makes it better. `UN_AI_SKIP=5,6` leaves 
 **Callouts** (the chat wheel: D-pad up, aim with the right stick, or the map): "Gather here!", "Retreat!", "Keep the pressure on!", "Now's our chance to score!", "Let's attack wild Pokémon!" and "Let's keep
 pushing until the end!" are followed by teammates, more reliably the higher their rank. In a test all four Master teammates ran across the map to the player. The game drops callouts sent too quickly.
 
+**Paths:** on the selection screen every bot announces its path: two top, two bottom, one in the middle, its Pokémon's usual path first. Choose one yourself and a bot makes room. In two test matches all eight
+teammates went where they had announced.
+
 **Picks:** `ai-meta.txt` is a tier list (January 2025, the time of version 1.17.2) and a list of answers by role. Beginners ignore it, Masters follow it closely. Hidden enemy picks are never used:
 only a draft's visible picks, or your favourites from earlier matches.
 
