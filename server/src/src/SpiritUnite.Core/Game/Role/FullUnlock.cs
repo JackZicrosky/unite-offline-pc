@@ -56,6 +56,11 @@ public sealed class FullUnlock(
                 .Select(item => new RoleItemInfo(item.Type, item.Id, now, RoleItemInfo.Permanent, 0)),
         ];
 
+        if (gameData.HeldItemSystemConfig.Find(HeldItemConfig)?.MaxLevel is > 0 and var topGrade)
+        {
+            await bagRepository.CapItemLevelsAsync(uid, topGrade);
+        }
+
         var ownedBag = (await bagRepository.LoadAsync(uid, RoleItemType.OutSideItem)).ToDictionary(item => item.ItemId);
         var ownedEmblems = (await bagRepository.LoadAsync(uid, RoleItemType.Badge)).Select(item => item.ItemId).ToHashSet();
         var maxLevel = gameData.HeldItemSystemConfig.Find(HeldItemConfig)?.MaxLevel ?? 1;

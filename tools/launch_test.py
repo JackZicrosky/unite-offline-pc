@@ -5,6 +5,16 @@ D=_P.R+''; G=D+'v1.17.2/'; R=G+'run/'; S=D+'server/'; B=S+'src/src/SpiritUnite.C
 def up(p):
     with socket.socket() as s: s.settimeout(.3); return s.connect_ex(('127.0.0.1',p))==0
 assert not up(33071) and not up(10002),'a database or server is already running (the player may be playing): nothing started'
+# The player's own log (out.txt from a launcher run) is kept before a test writes over it: logs/play-<time>.txt, the newest 10
+def keep_play_log():
+    o=R+'out.txt'; m=R+'logs/.last-test'
+    if not os.path.exists(o): return
+    st=os.stat(o); sig=f'{st.st_size} {int(st.st_mtime)}'
+    if os.path.exists(m) and open(m).read().strip()==sig: return
+    os.makedirs(R+'logs',exist_ok=True); shutil.copy2(o,R+'logs/play-'+time.strftime('%Y%m%d-%H%M%S',time.localtime(st.st_mtime))+'.txt')
+    old=sorted(f for f in os.listdir(R+'logs') if f.startswith('play-'))
+    for f in old[:-10]: os.remove(R+'logs/'+f)
+keep_play_log()
 open(R+'ctl.txt','w').close(); shutil.rmtree(R+'shots',ignore_errors=True); os.makedirs(R+'shots'); open(R+'err.txt','w').close()
 for d in('userdata-test','overlay','crashes','cache'): os.makedirs(R+d,exist_ok=True)
 W=lambda p:p.replace('/','\\')
@@ -29,6 +39,9 @@ try:
 finally:
     for p in(g,srv): 
         if p and p.poll() is None: p.kill(); p.wait()
+    try:
+        os.makedirs(R+'logs',exist_ok=True); st=os.stat(R+'out.txt'); open(R+'logs/.last-test','w').write(f'{st.st_size} {int(st.st_mtime)}')
+    except OSError: pass
     if db and db.poll() is None:
         import ctypes; k=ctypes.windll.kernel32; e=k.OpenEventW(2,False,f'MySQLShutdown{db.pid}')
         if e: k.SetEvent(e)
