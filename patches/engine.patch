@@ -1999,7 +1999,7 @@ diff --git a/runtime/nvn/vulkan/textures.c b/runtime/nvn/vulkan/textures.c
              up_ns_alloc / 1e6, up_ns_decode / 1e6, (dt - hash_ns - up_ns_alloc - up_ns_decode) / 1e6);
      }
  }
-+#include "texpack_impl.h"
++#include "../../unite_texpack.h"   // (HD UI pictures)
 +
  static void upload_texture_(NvnTexture *t, TexBackend *b) {
      if (ag_mode < 0) ag_on();   // (LARECOMP_ASTC_GPU: its shader compiles at the first upload, during boot, not in the world)
@@ -2100,7 +2100,7 @@ diff --git a/runtime/nvn/vulkan/vk.h b/runtime/nvn/vulkan/vk.h
      uint32_t remake_gen;     // textures.c g_tex_gen when its scale kind / usage was last checked against the live settings
      uint64_t use_seq;        // textures.c: the submission (vk_pending_seq) in which a draw last sampled it (LARECOMP_UPLOAD_INLINE)
      uint64_t use_draw;       // ... and the exec.c ups_refresh scan that stamped its first use there (~0: a vk_tex use)
-+    void *rp_px;             // texpack_impl.h: a replacement picture (RGBA / BGRA, rp_w x rp_h) drawn instead of the guest texels
++    void *rp_px;             // unite_texpack.h: a replacement picture (RGBA / BGRA, rp_w x rp_h) drawn instead of the guest texels
 +    uint32_t rp_w, rp_h;
 +    uint64_t rp_key;         // ... and the hash of the guest bytes it replaces
  } TexBackend;
