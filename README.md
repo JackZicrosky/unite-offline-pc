@@ -71,6 +71,24 @@ are held for an uneven number of refreshes (120 on 180 Hz alternates 1 and 2).
 - Only version 1.17.2. Other versions have other addresses and will not build.
 - Pictures the official game downloaded (some event banners) are missing.
 
+## HD UI pictures
+
+The Switch version ships one set of small UI pictures (icons, emblems, item art, menu sheets). The recompilation can draw
+sharper copies in their place:
+
+1. Turn on **Settings > Graphics > Dump UI pictures**, then visit the screens you want sharper (lobby, menus, a match).
+   Every UI picture the game loads is saved to `textures\dump` next to the game.
+2. Get the free, local upscaler [Real-ESRGAN](https://github.com/xinntao/Real-ESRGAN/releases) (the
+   `realesrgan-ncnn-vulkan` Windows zip) and unpack it to `ext\realesrgan`.
+3. Run `python tools/texpack.py <game run folder>` (needs Pillow). It upscales every new picture 4x with the anime
+   model, brings it to 2x, and writes it to `textures\replace`. Colour and transparency are upscaled separately: the
+   tool's own transparency output is unreliable. Grey effect masks are skipped.
+4. Start the game. **HD UI pictures** (on by default) draws them; the log lists each one as a `[texpack]` line.
+
+A replacement is matched to the game's picture by a hash of its contents, so it only appears where those exact pixels
+would. Delete a file in `textures\replace` to get the original back, or edit it in any image editor (32-bit TGA, any
+size). Turn the setting off to compare.
+
 ## Thanks
 
 Built on [weeping-of-the-empire](https://github.com/daniel-madrid-07/weeping-of-the-empire) and [SpiritUNITE](https://github.com/revvmp/SpiritUNITE); see [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
