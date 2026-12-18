@@ -216,6 +216,29 @@ static bool act(Ctx* c, u64 ag, Unit& me) {
     case J_FIGHT: mind(3, 0xf8, 800); return false;
     default: return false; }
 }
+// Tests (UN_AI_IDLE): the player stands still, so the other team idles one bot too. Not the last in the list (that could be its
+// jungler while the player's team only missed a lane, and side 51 won every rank test): 20 s in, the lane the player's team left
+// empty (2-1-2 by each bot's side of the line between the bases) is found and the other team's bot in that lane idles instead.
+static int g_idle = 0, g_idle_match = -1;
+static int idle_pick(int camp, int t) {
+    if (g_idle_match != g_start) { g_idle_match = g_start; g_idle = 0; }
+    int last = 0; for (auto& q : U) if (q.second.camp == camp && !q.second.human) last = q.first;
+    if (g_idle || t < g_start + 20000 || g_goals <= 0) return g_idle ? g_idle : last;
+    Pos b0, b1; for (int i = 0; i < g_goals; i++) if (GO[i].base) (GO[i].camp == camp ? b1 : b0) = GO[i].p;
+    const double ax = b1.x - b0.x, az = b1.z - b0.z, len = sqrt(ax * ax + az * az), cx = (b0.x + b1.x) / 2.0, cz = (b0.z + b1.z) / 2.0;
+    if (!b0.ok || !b1.ok || len < 1) return g_idle = last;
+    auto side = [&](const Pos& p) { return ((p.x - cx) * az - (p.z - cz) * ax) / len; };
+    double lane = 0; int nl = 0; for (int i = 0; i < g_goals; i++) if (!GO[i].base) lane += fabs(side(GO[i].p)), nl++;
+    lane = nl ? lane / nl : 0; auto zone = [&](const Pos& p) { const double d = side(p); return d > lane / 2 ? 2 : d < -lane / 2 ? 0 : 1; };
+    const int want[3] = {2, 1, 2}; int mine[3] = {}, theirs[3] = {}; const int man = man_camp();
+    for (auto& q : U) if (!q.second.human && q.second.alive && q.second.p.ok) { if (q.second.camp == man) mine[zone(q.second.p)]++; else if (q.second.camp == camp && q.first != last) theirs[zone(q.second.p)]++; }
+    int z = 0; for (int k = 1; k < 3; k++) if (want[k] - mine[k] > want[z] - mine[z]) z = k;
+    g_idle = last;
+    if (theirs[z] >= want[z]) for (auto& q : U) if (q.second.camp == camp && q.first != last && !q.second.human && q.second.p.ok && zone(q.second.p) == z) { g_idle = q.first; break; }
+    static const char* const ZN[3] = {"one side", "middle", "other side"};
+    LOG("[ai] idle test: the player's team lacks its %s lane (bots %d-%d-%d); camp %d idles bot %d%s\n", ZN[z], mine[0], mine[1], mine[2], camp, g_idle, g_idle == last ? " (the one idle so far)" : "");
+    return g_idle;
+}
 // Every bot's tree asks BehaviacRunEmptyTick first; "success" skips the tree for this frame.
 HOOK(29834d0) {
     u64 ag = c->x[0], comp = ag ? *(u64*)(ag + 0x58) : 0; bool done = false;
@@ -225,7 +248,7 @@ HOOK(29834d0) {
             if (t >= g_sense) { bool first = U.empty(); sense(c, ag); g_sense = t + 250; if (first) recall(); watch(); if (g_elapsed > 594000) remember(); if (ailog()) { static int n; int w = g_elapsed / 15000; if (!g_elapsed) n = 0; if (w > 0 && w < 8 && w != n) { n = w; for (auto& q : U) LOG("[lane] %d s: %d camp %d hero %d at %d,%d lvl %d\n", g_elapsed / 1000, q.first, q.second.camp, q.second.hero, q.second.p.x, q.second.p.z, q.second.lvl); } } }
             auto it = U.find(id); if (it != U.end() && !it->second.human) { Unit& me = it->second; if (me.ag != ag) { me.ag = ag; me.pro = pro; LOG("[ai] bot %d camp %d %s %s agent %llx\n", id, me.camp, RANKS[me.rank], pro ? "pro" : "plain", (unsigned long long)ag); }
                 static int idle = getenv("UN_AI_IDLE") ? 1 : 0, only = getenv("UN_AI_ONLY") ? atoi(getenv("UN_AI_ONLY")) : 0;
-                if (idle && me.camp != man_camp()) { int last = 0; for (auto& q : U) if (q.second.camp == me.camp) last = q.first; if (id == last) { c->x[0] = 1; return; } }
+                if (idle && me.camp != man_camp() && id == idle_pick(me.camp, t)) { c->x[0] = 1; return; }
                 if (only && me.camp != only) { c->x[0] = ag; c->x[1] = 0; o_29834d0(c); return; }
                 if (me.alive && t >= me.next && t > g_start + 8000) think(c, ag, me); listen(me); done = act(c, ag, me);
                 if (!done && me.alive && t > g_start + 8000) { u32 h = (u32)(t / 400) * 2654435761u ^ (u32)id * 40503u; h ^= h >> 15; h *= 2246822519u; h ^= h >> 13; done = (int)(h % 100) < SKILL[me.rank].slow; } } } }   // a moment of hesitation: the bot keeps running, but decides and attacks nothing

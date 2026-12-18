@@ -35,7 +35,7 @@ they are ahead, and bots get positions from the game itself instead of looking a
 | Master - Expert | 502 - 271 | 3 - 21 | Master |
 | Expert - Master | 386 - 441 | 14 - 16 | Expert, in the last seconds |
 
-Great, Veteran and Ultra were not measured on their own. Before the hidden help was removed, the rank made no difference at all: the same side won all seven control matches.
+Great, Veteran and Ultra measured in 12 fair 4v4 matches (each pairing four times, sides swapped): Ultra beat Great 4-0, Ultra beat Veteran 3-1, Veteran beat Great 4-0; each side won about half (5 and 7). Before the hidden help was removed, the rank made no difference at all: the same side won all seven control matches. (The test idles one bot per team; it now idles the other team's bot in the lane the player's team left empty, which removed a lean towards one side.)
 
 **Team plays (experimental, off).** Bots of Great and above can plan together: objectives, stopping a score, helping, trading goals, the last two minutes. Against an equal team without it they lost 23 of 32 test
 matches, so it stays off until someone makes it better. `UN_AI_SKIP=5,6` leaves out single plays; see the reasons in the source.
