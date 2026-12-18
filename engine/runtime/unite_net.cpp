@@ -6,6 +6,8 @@
 #include <mstcpip.h>
 #include "hle.h"
 #include <atomic>
+#include <chrono>
+#include <mutex>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -79,12 +81,29 @@ static void so_accept(Ctx* c) {
     SOCKET n = accept(k->s, nullptr, nullptr); if (n == INVALID_SOCKET) { c->x[0] = (u64)(s64)fail(WSAGetLastError()); return; }
     int fd = make(1); if (fd >= 0) { closesocket(g_s[fd].s); g_s[fd].s = n; u_long one = 1; ioctlsocket(n, FIONBIO, &one); g_s[fd].connected = true; } c->x[0] = (u64)(s64)fd;
 }
+// Match traffic with the relay (UDP port 10003), for the lag reports: per 10 s of a match, the packets each way and the
+// longest silence each way (a relay that stalls shows as a long "in" gap; a game that stops sending, as a long "out" gap).
+static void relay_track(bool in) {
+    using clk = std::chrono::steady_clock;
+    static std::mutex m; static clk::time_point t0, last_in, last_out; static u64 n_in, n_out; static double gap_in, gap_out;
+    std::lock_guard<std::mutex> l(m);
+    const auto now = clk::now();
+    if (t0.time_since_epoch().count() == 0) t0 = now;
+    auto& last = in ? last_in : last_out;
+    if (last.time_since_epoch().count()) { const double g = std::chrono::duration<double, std::milli>(now - last).count(); double& mx = in ? gap_in : gap_out; if (g > mx) mx = g; }
+    last = now; (in ? n_in : n_out)++;
+    if (now - t0 >= std::chrono::seconds(10)) {
+        printf("[relay] 10 s: %llu packets in (longest gap %.0f ms), %llu out (longest gap %.0f ms)\n", (unsigned long long)n_in, gap_in, (unsigned long long)n_out, gap_out);
+        fflush(stdout);
+        t0 = now; n_in = n_out = 0; gap_in = gap_out = 0;
+    }
+}
 static s64 do_recv(Sock* k, void* b, size_t n, int fl, GAddr* from) {
     int wf = fl & (MSG_PEEK | MSG_OOB); bool nb = k->nb || fl & 0x80; size_t got = 0;
     for (;;) {
         sockaddr_in h{}; int hl = sizeof h; int r = recvfrom(k->s, (char*)b + got, (int)(n - got > 1 << 20 ? 1 << 20 : n - got), wf, (sockaddr*)&h, &hl), w = r < 0 ? WSAGetLastError() : 0;
         if (w == WSAEMSGSIZE) { r = (int)n; w = 0; }
-        if (!w) { got += r; if (from) { *from = k->peer; if (k->udp) { std::lock_guard<std::mutex> l(g_m); auto it = k->from.find(ntohs(h.sin_port)); if (it != k->from.end()) *from = it->second; else { *from = {16, 2, h.sin_port, h.sin_addr.s_addr, {}}; } } from->len = 16; from->fam = 2; }
+        if (!w) { if (k->udp && r > 0 && ntohs(h.sin_port) == 10003 && !(wf & MSG_PEEK)) relay_track(true); got += r; if (from) { *from = k->peer; if (k->udp) { std::lock_guard<std::mutex> l(g_m); auto it = k->from.find(ntohs(h.sin_port)); if (it != k->from.end()) *from = it->second; else { *from = {16, 2, h.sin_port, h.sin_addr.s_addr, {}}; } } from->len = 16; from->fam = 2; }
             if (fl & 0x40 && r > 0 && got < n && !k->udp) continue; return (s64)got; }
         if (w != WSAEWOULDBLOCK || nb) { if (got) return (s64)got; return fail(w); }
         if (!wait(k, POLLRDNORM, k->rto)) { t_err = gEAGAIN; return -1; }
@@ -94,6 +113,7 @@ static s64 do_send(Sock* k, const void* b, size_t n, int fl, const GAddr* to) {
     sockaddr_in h{}; if (to) { h = to_host(*to); std::lock_guard<std::mutex> l(g_m); if (netlog() || !k->from.count(ntohs(h.sin_port))) { if (k->udp) { const u8* p = (const u8*)&to->ip; auto it = g_name.find(to->ip); printf("[net] udp to %s (%u.%u.%u.%u):%u\n", it != g_name.end() ? it->second.c_str() : "", p[0], p[1], p[2], p[3], ntohs(to->port)); fflush(stdout); } } k->from[ntohs(h.sin_port)] = *to; }
     size_t done = 0;
     for (;;) {
+        if (k->udp && ntohs(to ? h.sin_port : to_host(k->peer).sin_port) == 10003) relay_track(false);
         int r = to && !k->connected ? sendto(k->s, (const char*)b, (int)n, 0, (sockaddr*)&h, sizeof h) : send(k->s, (const char*)b + done, (int)(n - done), 0), w = r < 0 ? WSAGetLastError() : 0;
         if (!w) { done += r; if (done >= n || k->udp || k->nb) return (s64)done; continue; }
         if (w != WSAEWOULDBLOCK || k->nb || fl & 0x80) { if (done) return (s64)done; return fail(w); }

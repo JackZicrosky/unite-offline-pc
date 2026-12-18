@@ -208,7 +208,27 @@ diff --git a/runtime/hle_hid.cpp b/runtime/hle_hid.cpp
      else if (!strncmp(cmd, "bind", 4) || !strcmp(cmd, "capture")) ok = pc_bind_ctl(line);   // (pc_input.cpp)
      else if (!strcmp(cmd, "glyphmap") && n == 1) {   // 4.15: each button character's gameplay-set code point and the
          // current set's control glyph name, one line (the diagram's answer, checkable without the panes)
-@@ -3753,6 +3752,7 @@ static void jump_option_poll(Ctx* c) {
+@@ -3525,7 +3524,18 @@ static u64 dpad_gate(u64 buttons) {
+         return !e || !*e ? (u64)100 : atoi(e) > 0 ? (u64)atoi(e) : (u64)0;
+     }();
+     static int carry;   // (Switch timing as before this switch: the hold and 150 ms after it; a quick re-press's gate)
+-    if (!on || !fast) { g_dpad_switch_timing = carry = 0; return buttons; }   // (a cap set to 30 mid-hold drops it too)
++    {   // d-pad presses per 10 s (lag reports: a pad that sends d-pad presses nobody made shows here); any game
++        static u64 was, t0 = GetTickCount64(), presses, logs;
++        const u64 d = buttons & (BtnUp | BtnDown | BtnLeft | BtnRight);
++        presses += __builtin_popcountll(d & ~was);
++        was = d;
++        if (GetTickCount64() - t0 >= 10000) {
++            if (presses && logs++ < 300) printf("[hid] d-pad: %llu presses in 10 s\n", (unsigned long long)presses);
++            presses = 0; t0 = GetTickCount64();
++        }
++    }
++    // (Pokemon UNITE: no quick menus; its d-pad is the chat / ping and To Base keys, never held back or re-paced)
++    if (!on || !fast || !NXR_GAME_TOTK) { g_dpad_switch_timing = carry = 0; return buttons; }   // (a cap set to 30 mid-hold drops it too)
+     // (Down = whistle, no quick menu: user 2026-10-19)
+     const u64 dmask = buttons & BtnR ? BtnUp : BtnUp | BtnLeft | BtnRight;
+     static u64 held_since, released_at, opened_at;
+@@ -3753,6 +3763,7 @@ static void jump_option_poll(Ctx* c) {
                  s[i].buttons = (s[i].buttons & ~(1ull << 20 | 1ull << 22)) |                        \
                                 (u64)(s[i].rx < -16383) << 20 | (u64)(s[i].rx > 16383) << 22;          \
          }                                                                                           \

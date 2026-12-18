@@ -720,6 +720,45 @@ diff --git a/src/SpiritUnite.Core/Network/Gcp/GcpSession.cs b/src/SpiritUnite.Co
  
          packetLog.Unhandled(serverType, request);
          return serverType == eNetEventServerType.LobbyServer && DefaultReplies.TryBuild(request) is { } defaultReply
+diff --git a/src/SpiritUnite.Core/Network/Lwip/LwipFlow.cs b/src/SpiritUnite.Core/Network/Lwip/LwipFlow.cs
+--- a/src/SpiritUnite.Core/Network/Lwip/LwipFlow.cs
++++ b/src/SpiritUnite.Core/Network/Lwip/LwipFlow.cs
+@@ -616,14 +616,33 @@ internal sealed class LwipFlow
+         ReadOnlyMemory<byte>.Empty,
+         payload);
+ 
++    private long statAt, statSent, statFailed, statBytes;
++    private string statError = "";
++
+     private void Send(LwipSegment segment)
+     {
++        var now = Environment.TickCount64;
++        if (statAt == 0)
++        {
++            statAt = now;
++        }
++
++        if (now - statAt >= 10_000 && LocalSettings.On("debug.relay_stats", false))
++        {
++            Console.WriteLine($"[relay-flow] {Key.ClientPort}: 10 s: {statSent} segments sent ({statBytes / 1024} KB), {statFailed} failed{statError}");
++            statAt = now; statSent = statFailed = statBytes = 0; statError = "";
++        }
++
+         try
+         {
+-            socket.SendTo(LwipEnvelope.BuildSegment(segment), remote);
++            var bytes = LwipEnvelope.BuildSegment(segment);
++            socket.SendTo(bytes, remote);
++            statSent++; statBytes += bytes.Length;
+         }
+-        catch (SocketException)
++        catch (SocketException exception)
+         {
++            statFailed++;
++            statError = $" (last: {exception.SocketErrorCode})";
+         }
+         catch (ObjectDisposedException)
+         {
 diff --git a/src/SpiritUnite.Core/Protobuf/pb_protocol.proto b/src/SpiritUnite.Core/Protobuf/pb_protocol.proto
 --- a/src/SpiritUnite.Core/Protobuf/pb_protocol.proto
 +++ b/src/SpiritUnite.Core/Protobuf/pb_protocol.proto
