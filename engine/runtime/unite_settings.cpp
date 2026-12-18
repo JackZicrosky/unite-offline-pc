@@ -6,12 +6,14 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <ctime>
 #include <filesystem>
 #include <fstream>
 #include <mutex>
 #include <sstream>
 #include <string>
 #include <thread>
+#include <chrono>
 #include <vector>
 #include "../third_party/imgui/imgui.h"
 #include "pc_settings.h"
@@ -25,8 +27,17 @@ const char* const V_OFF[] = {"0", "1", nullptr}; const char* const N_OFF[] = {"O
 const char* const V_NET[] = {"offline", "host", "join", nullptr}; const char* const N_NET[] = {"Only me (nothing is open)", "Host: friends join my game", "Join a friend's game", nullptr};
 const char* const V_MODES[] = {"all", "calendar", nullptr}; const char* const N_MODES[] = {"All open", "Only on their event days", nullptr};
 const unsigned R = PC_SET_RESTART;
+// Match style (plan 7.6): a choice that sets the rows below it; shows Custom when they were changed one by one
+const char* const V_STYLE[] = {"custom", "casual", "competitive", nullptr};
+const char* const N_STYLE[] = {"Custom", "Casual", "Competitive", nullptr};
+void style_apply(const char* v);
+const char* style_now();
 #define SEAT(k, s, n) {k, "Bots", s, n, "The rank of this one seat, whatever the team's is.", "", V_SEAT, N_SEAT, 0, 0, 0, 0, nullptr, nullptr, nullptr, nullptr}
 const pc_setting k_rows[] = {
+    {"ai.style", "Bots", "Teams", "Match style", "Casual: bots may be a rank above or below their team's and the game's own help keeps "
+     "matches close, as in its casual matches. Competitive: every bot plays exactly its rank with normal numbers, nothing "
+     "evens the score. Custom: the rows below as you set them. From the next match.", "competitive", V_STYLE, N_STYLE, 0, 0, 0, 0, nullptr,
+     nullptr, style_apply, style_now},
     {"ai.allies", "Bots", "Teams", "Your bot teammates", "How well your teammates play. Ranks differ in how often they look at the whole match, how far they look, which plays they know and how "
      "often they miss one. No rank gets stronger statistics. From the next match.", "auto", V_RANK, N_RANK, 0, 0, 0, 0, nullptr, nullptr, nullptr, nullptr},
     {"ai.opponents", "Bots", "Teams", "Opponents", "How well the other team plays. From the next match.", "auto", V_RANK, N_RANK, 0, 0, 0, 0, nullptr, nullptr, nullptr, nullptr},
@@ -52,6 +63,14 @@ const pc_setting k_rows[] = {
     {"events.days", "", "", "Length of the event days", nullptr, "7", nullptr, nullptr, 0, 0, 0, PC_SET_KEYS | R, nullptr, nullptr, nullptr, nullptr},
     {"app.icon", "", "", "App icon", nullptr, "2021-07 Launch", nullptr, nullptr, 0, 0, 0, PC_SET_KEYS | R, nullptr, nullptr, nullptr, nullptr},
 };
+void style_apply(const char* v) {
+    if (!strcmp(v, "casual")) { pc_settings_set("ai.mixed", "1"); pc_settings_set("ai.assist", "1"); }
+    else if (!strcmp(v, "competitive")) { pc_settings_set("ai.mixed", "0"); pc_settings_set("ai.assist", "0"); }
+}
+const char* style_now() {
+    const std::string m = pc_settings_get("ai.mixed"), a = pc_settings_get("ai.assist");
+    return m == "1" && a == "1" ? "casual" : m == "0" && a == "0" ? "competitive" : "custom";
+}
 struct Add { Add() { pc_settings_add(k_rows, (int)(sizeof k_rows / sizeof k_rows[0])); } } g_add;
 
 std::string root() { const char* e = getenv("UN_ROOT"); return e ? e : ""; }
@@ -104,8 +123,51 @@ void icons() {
     if (ImGui::BeginCombo("##icon", now == "none" ? "The Switch version's" : now.c_str())) { if (ImGui::Selectable("The Switch version's", now == "none")) pc_settings_set("app.icon", "none"); for (auto& n : v) { if (ImGui::Selectable(n.c_str(), n == now)) pc_settings_set("app.icon", n.c_str()); if (n == now) ImGui::SetItemDefaultFocus(); } ImGui::EndCombo(); }
     ImGui::TextDisabled("For the window and the taskbar, from the next start. Your own: put an .ico file into the icons folder.");
 }
+// ---- settings files: export every row to "Settings backups", import one back (plan 7.8). The password stays out.
+std::filesystem::path backups() { const std::string r = root(); return (r.empty() ? std::filesystem::current_path() : std::filesystem::u8path(r)) / "Settings backups"; }
+std::string export_settings() {
+    std::error_code e; std::filesystem::create_directories(backups(), e);
+    char name[64]; time_t t = time(nullptr); strftime(name, sizeof name, "settings-%Y-%m-%d_%H-%M-%S.ini", localtime(&t));
+    std::ofstream f(backups() / name, std::ios::binary); if (!f) return "";
+    f << "# Pokemon UNITE (PC) settings, exported " << std::string(name + 9, strlen(name) - 13) << "\n# Import: F10 > Game > Settings files. Lines are key = value.\n";
+    for (int i = 0, n = pc_settings_count(); i < n; i++) { pc_setting_view v = pc_settings_at(i); if (!v.def->key || !strcmp(v.def->key, "net.password")) continue; f << v.def->key << " = " << (v.value ? v.value : "") << "\n"; }
+    printf("[settings] exported to %s\n", (backups() / name).u8string().c_str());
+    return name;
+}
+int import_settings(const std::filesystem::path& p, int* unknown) {
+    std::ifstream f(p, std::ios::binary); std::string l; int n = 0; *unknown = 0;
+    while (std::getline(f, l)) {
+        if (!l.empty() && l.back() == '\r') l.pop_back(); const size_t q = l.find('='); if (l.empty() || l[0] == '#' || q == std::string::npos) continue;
+        auto trim = [](std::string x) { const size_t a = x.find_first_not_of(" \t"), b = x.find_last_not_of(" \t"); return a == std::string::npos ? std::string() : x.substr(a, b - a + 1); };
+        const std::string k = trim(l.substr(0, q)), v = trim(l.substr(q + 1)); bool known = false;
+        for (int i = 0, c = pc_settings_count(); i < c && !known; i++) known = !strcmp(pc_settings_at(i).def->key, k.c_str());
+        if (!known || k == "net.password") { (*unknown)++; continue; }
+        if (strcmp(pc_settings_get(k.c_str()), v.c_str())) { pc_settings_set(k.c_str(), v.c_str()); n++; }
+    }
+    printf("[settings] imported %s: %d changed, %d skipped\n", p.u8string().c_str(), n, *unknown);
+    return n;
+}
+// UN_SETTINGS_SELFTEST=1 (tests): 20 s after start, export, change one row, import the export back, log both
+struct SelfTest { SelfTest() { if (getenv("UN_SETTINGS_SELFTEST")) std::thread([] { std::this_thread::sleep_for(std::chrono::seconds(20)); const std::string n = export_settings(); const std::string was = pc_settings_get("ai.mixed");
+    pc_settings_set("ai.mixed", was == "1" ? "0" : "1"); int unk = 0; const int c = import_settings(backups() / n, &unk); printf("[settings] selftest: ai.mixed %s -> back to %s (%s)\n", was.c_str(), pc_settings_get("ai.mixed"), was == pc_settings_get("ai.mixed") && c == 1 ? "ok" : "FAILED");
+    pc_settings_set("ai.style", "casual"); std::this_thread::sleep_for(std::chrono::seconds(1)); const std::string m1 = pc_settings_get("ai.mixed"), a1 = pc_settings_get("ai.assist");
+    pc_settings_set("ai.style", "competitive"); std::this_thread::sleep_for(std::chrono::seconds(1)); const std::string m2 = pc_settings_get("ai.mixed"), a2 = pc_settings_get("ai.assist");
+    pc_settings_set("ai.mixed", "1"); std::this_thread::sleep_for(std::chrono::seconds(2)); const std::string st = pc_settings_get("ai.style"); pc_settings_set("ai.mixed", "0");
+    printf("[settings] selftest: casual -> mixed %s assist %s; competitive -> mixed %s assist %s; one row changed -> style %s (%s)\n", m1.c_str(), a1.c_str(), m2.c_str(), a2.c_str(), st.c_str(),
+           m1 == "1" && a1 == "1" && m2 == "0" && a2 == "0" ? "ok" : "FAILED"); fflush(stdout); }).detach(); } } g_selftest;
+void settings_files() {
+    ImGui::SeparatorText("Settings files"); static std::string msg; static int pick = -1; static std::vector<std::string> list; static double listed = -9;
+    if (ImGui::GetTime() - listed > 2) { listed = ImGui::GetTime(); list.clear(); std::error_code e; for (auto& q : std::filesystem::directory_iterator(backups(), e)) if (q.path().extension() == ".ini") { auto n = q.path().filename().u8string(); list.emplace_back(n.begin(), n.end()); } std::sort(list.rbegin(), list.rend()); if (pick >= (int)list.size()) pick = -1; }
+    if (ImGui::Button("Export my settings")) { const std::string n = export_settings(); msg = n.empty() ? "Could not write the file." : "Saved as Settings backups\\" + n + " (your network password is not in it)."; listed = -9; }
+    ImGui::SameLine(); ImGui::SetNextItemWidth(ImGui::GetContentRegionAvail().x * 0.55f);
+    if (ImGui::BeginCombo("##imp", pick < 0 ? (list.empty() ? "No exported settings yet" : "Choose a file to import") : list[pick].c_str())) { for (int i = 0; i < (int)list.size(); i++) if (ImGui::Selectable(list[i].c_str(), i == pick)) pick = i; ImGui::EndCombo(); }
+    ImGui::SameLine(); ImGui::BeginDisabled(pick < 0); if (ImGui::Button("Import")) ImGui::OpenPopup("##import"); ImGui::EndDisabled();
+    if (ImGui::BeginPopup("##import")) { ImGui::TextUnformatted("Your settings become the file's. Export first to keep the ones you have now."); if (ImGui::Button("Import")) { int unk = 0; const int n = import_settings(backups() / std::filesystem::u8path(list[pick]), &unk); msg = std::to_string(n) + " setting(s) changed" + (unk ? ", " + std::to_string(unk) + " line(s) skipped (unknown here)" : "") + ". Settings marked as needing a restart apply at the next start."; ImGui::CloseCurrentPopup(); } ImGui::SameLine(); if (ImGui::Button("Cancel")) ImGui::CloseCurrentPopup(); ImGui::EndPopup(); }
+    ImGui::TextDisabled("Files are in the Settings backups folder next to the game; you can copy them to another PC.");
+    if (!msg.empty()) ImGui::TextWrapped("%s", msg.c_str());
+}
 }  // namespace
-void unite_page_extra(const char* page) { if (!strcmp(page, "Online")) online(); else if (!strcmp(page, "Events")) events(); else if (!strcmp(page, "Bots")) bots(); else if (!strcmp(page, "Game")) icons(); }
+void unite_page_extra(const char* page) { if (!strcmp(page, "Online")) online(); else if (!strcmp(page, "Events")) events(); else if (!strcmp(page, "Bots")) bots(); else if (!strcmp(page, "Game")) { icons(); settings_files(); } }
 // rows of the engine's first game that do nothing in UNITE
 bool unite_hidden(const char* key) {
     static const char* const K[] = {"graphics.preset", "graphics.dynamic_resolution", "graphics.upscaler_3d", "graphics.shader_seed", "graphics.shadow_scale", "graphics.soft_shadows", "graphics.contact_shadows", "graphics.scene_upscaler", "controls.gyro", "controls.mouse_aim", "controls.mouse_gyro",

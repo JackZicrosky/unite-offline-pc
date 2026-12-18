@@ -2096,12 +2096,13 @@ diff --git a/runtime/nvn/vulkan/vk.h b/runtime/nvn/vulkan/vk.h
      bool astc_bc3;       // ... and then encoded to BC3 (graphics.compact_textures, low VRAM: textures.c astc_bc3_on)
      int tp;              // runtime/nvn/texpatch.c: 0 not checked yet, -1 none, else known UI texture + 1
      uint32_t tp_gen;     // texpatch_generation() it was last uploaded with
-@@ -149,6 +150,9 @@ typedef struct TexBackend {
+@@ -149,6 +150,10 @@ typedef struct TexBackend {
      uint32_t remake_gen;     // textures.c g_tex_gen when its scale kind / usage was last checked against the live settings
      uint64_t use_seq;        // textures.c: the submission (vk_pending_seq) in which a draw last sampled it (LARECOMP_UPLOAD_INLINE)
      uint64_t use_draw;       // ... and the exec.c ups_refresh scan that stamped its first use there (~0: a vk_tex use)
 +    void *rp_px;             // unite_texpack.h: a replacement picture (RGBA / BGRA, rp_w x rp_h) drawn instead of the guest texels
-+    uint32_t rp_w, rp_h;
++    uint32_t rp_w, rp_h;     // (non-zero: replaced; the pixels are read from the file again when the image is re-made)
++    int rp_idx;              // its file: unite_texpack.h tp_tab index + 1
 +    uint64_t rp_key;         // ... and the hash of the guest bytes it replaces
  } TexBackend;
  VkImageView vk_depth_twin_view(TexBackend *b, const NvnTextureView *v, bool has_view, int textype);  // textures.c: twin view once filled

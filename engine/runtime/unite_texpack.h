@@ -85,9 +85,13 @@ static void tp_scan(void) {
     LOG("[texpack] %d replacement pictures in textures/replace%s\n", tp_n, tp_dump ? "; dumping new UI pictures to textures/dump" : "");
 }
 
+static int tp_index(uint64_t k) {
+    for (int i = 0; i < tp_n; i++) if (tp_tab[i].key == k) return i;
+    return -1;
+}
 static const char *tp_find(uint64_t k) {
-    for (int i = 0; i < tp_n; i++) if (tp_tab[i].key == k) return tp_tab[i].path;
-    return NULL;
+    const int i = tp_index(k);
+    return i < 0 ? NULL : tp_tab[i].path;
 }
 
 static bool tp_dumped_add(uint64_t k) {   // true: new
@@ -192,7 +196,7 @@ static bool texpack_srgb(NvnTexture *t, TexBackend *b) {
 
 // create_image_ for a replaced texture: its size, one level, RGBA8 / BGRA8 of the original's colour space
 static void texpack_extent(NvnTexture *t, TexBackend *b, uint32_t *tw, uint32_t *th, uint32_t *levels, VkFormat *vf) {
-    if (!b->rp_px) return;
+    if (!b->rp_w) return;
     *tw = b->rp_w; *th = b->rp_h; *levels = 1;
     bool s = texpack_srgb(t, b);
     if (tp_fmt4(*vf) == 2) *vf = s ? VK_FORMAT_B8G8R8A8_SRGB : VK_FORMAT_B8G8R8A8_UNORM;
@@ -203,18 +207,19 @@ static void texpack_extent(NvnTexture *t, TexBackend *b, uint32_t *tw, uint32_t 
 // upload_texture_ with new bytes in t: true when it uploaded a replacement (nothing else to do)
 static bool texpack_upload(NvnTexture *t, TexBackend *b, const uint8_t *mem, uint64_t total) {
     if (tp_rep < 0) tp_scan();
-    if (!tp_rep && !tp_dump && !b->rp_px) return false;
+    if (!tp_rep && !tp_dump && !b->rp_w) return false;
     uint64_t key = 0;
-    if (b->rp_px || tp_candidate(t, b)) key = tp_hash(mem, total, (uint64_t)t->format << 40 ^ (uint64_t)t->width << 20 ^ t->height);
-    if (b->rp_px && key != b->rp_key) {   // new bytes: the game's own picture again
+    if (b->rp_w || tp_candidate(t, b)) key = tp_hash(mem, total, (uint64_t)t->format << 40 ^ (uint64_t)t->width << 20 ^ t->height);
+    if (b->rp_w && key != b->rp_key) {   // new bytes: the game's own picture again
         extern uint32_t vk_view_gen;
         free(b->rp_px);
         b->rp_px = NULL;
+        b->rp_w = b->rp_h = 0;
         destroy_image(b);
         create_image(t, b);
         vk_view_gen++;
     }
-    if (!key || b->rp_px) goto up;
+    if (!key || b->rp_w) goto up;
     if (tp_dump && tp_dumped_add(key)) {
         char path[96];
         snprintf(path, sizeof path, "textures/dump/%016llx_%ux%u.tga", (unsigned long long)key, t->width, t->height);
@@ -233,7 +238,7 @@ static bool texpack_upload(NvnTexture *t, TexBackend *b, const uint8_t *mem, uin
             extern uint32_t vk_view_gen;
             if (tp_fmt4(fmt_of(t->format).vf) == 2)
                 for (uint64_t i = 0; i < (uint64_t)w * h; i++) { uint8_t c = px[i * 4]; px[i * 4] = px[i * 4 + 2]; px[i * 4 + 2] = c; }
-            b->rp_px = px; b->rp_w = w; b->rp_h = h; b->rp_key = key;
+            b->rp_px = px; b->rp_w = w; b->rp_h = h; b->rp_key = key; b->rp_idx = tp_index(key) + 1;
             destroy_image(b);
             create_image(t, b);
             vk_view_gen++;
@@ -241,7 +246,23 @@ static bool texpack_upload(NvnTexture *t, TexBackend *b, const uint8_t *mem, uin
         }
     }
 up:
-    if (!b->rp_px) return false;
+    if (!b->rp_w) return false;
+    if (!b->rp_px) {   // (pixels are freed after each upload; a re-made image (VRAM residency) reads the file again)
+        uint32_t w = 0, h = 0;
+        uint8_t *px = b->rp_idx > 0 && b->rp_idx <= tp_n ? tp_read_tga(tp_tab[b->rp_idx - 1].path, &w, &h) : NULL;
+        if (!px || w != b->rp_w || h != b->rp_h) {   // (gone or changed on disk: the game's own picture)
+            extern uint32_t vk_view_gen;
+            free(px);
+            b->rp_w = b->rp_h = 0;
+            destroy_image(b);
+            create_image(t, b);
+            vk_view_gen++;
+            return false;
+        }
+        if (tp_fmt4(fmt_of(t->format).vf) == 2)
+            for (uint64_t i = 0; i < (uint64_t)w * h; i++) { uint8_t c = px[i * 4]; px[i * 4] = px[i * 4 + 2]; px[i * 4 + 2] = c; }
+        b->rp_px = px;
+    }
     if (b->width != b->rp_w || b->height != b->rp_h) {   // (made again elsewhere at the guest size: once more with ours)
         extern uint32_t vk_view_gen;
         destroy_image(b);
@@ -262,5 +283,7 @@ up:
         vkCmdCopyBufferToImage(cb, s.buf, b->image, VK_IMAGE_LAYOUT_GENERAL, 1, &rg);
     }
     if (inl) vk_full_barrier(cb);
+    free(b->rp_px);   // (copied into the staging ring: not kept in RAM)
+    b->rp_px = NULL;
     return true;
 }

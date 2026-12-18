@@ -49,6 +49,10 @@ Then start `Pokémon Unite.exe`. The first start makes a trainer; your save is i
 - **Friends:** [docs/LAN.md](docs/LAN.md). **Bots:** [docs/AI.md](docs/AI.md).
 - **App icon:** put `.ico` files into a folder `icons`, choose one in F10 > Game. The game's official icons are not included here.
 - **Event days:** `events.txt` lists dates for F10 > Events; add your own.
+- **Settings files:** F10 > Game > Settings files exports every setting to `Settings backups\settings-<date>.ini` (your
+  network password stays out) and imports one back, also on another PC.
+- **Match style:** F10 > Bots > Match style. Casual: bots may be a rank above or below their team's and the game's own
+  help keeps matches close. Competitive (the default): every bot plays exactly its rank with normal numbers.
 - **Antivirus:** the launcher is a small unsigned program that starts a database and a server, which some antivirus programs distrust; on the author's PC one blocked it. Its whole source is
   `launcher/launcher.cpp`. Decide for yourself; do not switch your protection off for it.
 

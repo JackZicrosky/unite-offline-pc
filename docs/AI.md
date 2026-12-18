@@ -18,6 +18,9 @@
 everyone uses the built-in values, because every PC has to decide alike).
 
 **No hidden help.** The original game secretly strengthens or weakens its bots by the score and by a level deficit, to keep matches close (its brains add the effects 1000569 to 1000573, 1000580, 1000581, 1000622
+
+**Match style** (F10 > Bots) sets both at once: Casual turns on mixed ranks and the hidden help, as in the game's own casual
+matches; Competitive turns both off. Changing either row by hand shows Custom.
 and 1000623 to themselves). Here that is off, so ranks differ only in what bots do; F10 > Bots brings it back when you play alone. Two things remain from the original: Easy bots sometimes decide not to score while
 they are ahead, and bots get positions from the game itself instead of looking at a screen.
 
