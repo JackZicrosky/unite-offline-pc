@@ -52,7 +52,17 @@ Then start `Pokémon Unite.exe`. The first start makes a trainer; your save is i
 - **Antivirus:** the launcher is a small unsigned program that starts a database and a server, which some antivirus programs distrust; on the author's PC one blocked it. Its whole source is
   `launcher/launcher.cpp`. Decide for yourself; do not switch your protection off for it.
 
-## Known limits
+## Frame rate
+
+The Switch runs the game at 30 fps. Here the F10 menu's **Frame rate** row sets it: 30, 40, 45, 60 (the default), 75, 90,
+120, 144, 150, 165, 180, 200, 240, Unlocked (the monitor's refresh) or Steady (the highest rate the PC holds, in whole
+refreshes). Measured in a bot match at 2560 x 1440 on a Ryzen 5 5600X / RTX 3060, every setting holds its cap (30, 60, 90
+and 120 exactly). Videos play at their own speed whatever the cap, and the menus over them stay at the cap.
+
+On a monitor without variable refresh, pick a rate that divides its refresh (on 180 Hz: 60, 90 or 180), or turn on
+**Variable refresh (VRR)** in the same menu if the monitor and graphics driver support G-SYNC / FreeSync; otherwise frames
+are held for an uneven number of refreshes (120 on 180 Hz alternates 1 and 2).
+
 
 - Bots play with the game's own brains plus rank, paths, picks and callouts. Planning for the whole team exists but loses more than it wins, so it is off ([docs/AI.md](docs/AI.md)).
 - Event days open the event maps and dates; event missions, shops and prizes were not checked one by one.

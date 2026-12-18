@@ -279,7 +279,15 @@ diff --git a/runtime/hle_movie.cpp b/runtime/hle_movie.cpp
      std::mutex m; std::condition_variable cv;
      enum { FREE, OWNED, QUEUED } in_state[kIn] = {};
      u8* in_mem[kIn] = {};
-@@ -316,7 +317,39 @@ struct Dec {
+@@ -310,13 +311,46 @@ struct Dec {
+     std::deque<int> ready;                 // filled output slots in decode order
+     std::thread th; bool quit = false, started = false, eos_out = false, fmt_sent = false;
+     u64 frames = 0, inputs = 0; double dec_ms = 0;
+-    u64 taken = 0; int64_t first_take_ms = 0, last_take_ms = 0;   // frames the game took (the "[movie] played" line)
++    u64 taken = 0; int64_t first_take_ms = 0, last_take_ms = 0;
++    int64_t clock_pts = -1, clock_ms = 0;   // (video_on_time: the frame shown at clock_ms and its pts)   // frames the game took (the "[movie] played" line)
+ 
+     Dec() { for (int i = 0; i < kIn; i++) in_mem[i] = (u8*)VirtualAlloc(nullptr, kInCap, MEM_COMMIT | MEM_RESERVE, PAGE_READWRITE); }
      ~Dec() { stop(); for (int i = 0; i < kIn; i++) VirtualFree(in_mem[i], 0, MEM_RELEASE); }
      int free_in() const { int n = 0; for (int i = 0; i < kIn; i++) n += in_state[i] == FREE; return n; }
  
@@ -319,7 +327,7 @@ diff --git a/runtime/hle_movie.cpp b/runtime/hle_movie.cpp
  #ifdef _WIN32
          CoInitializeEx(nullptr, COINIT_MULTITHREADED);
  #endif
-@@ -325,14 +358,14 @@ struct Dec {
+@@ -325,14 +359,14 @@ struct Dec {
          std::unique_ptr<movie_host::Vp9Dec> vdp(take_parked(w, h));   // (a parked decoder: no open on the movie's start)
          const bool parked = vdp != nullptr;
          if (!vdp) vdp.reset(new movie_host::Vp9Dec);
@@ -336,7 +344,7 @@ diff --git a/runtime/hle_movie.cpp b/runtime/hle_movie.cpp
               parked ? " (parked)" : "");
          // No decoder at all: the movie ends at once, as a one-frame black movie (format event, one frame, end of stream on
          // the first input). Issues #22 / #25 (v0.1.7, no VP9 MFT): the error event and an end of stream with no frame
-@@ -403,7 +436,7 @@ struct Dec {
+@@ -403,7 +437,7 @@ struct Dec {
      }
      void start() {
          { std::lock_guard<std::mutex> l(m); if (started) return; started = true; quit = false; }
@@ -345,7 +353,7 @@ diff --git a/runtime/hle_movie.cpp b/runtime/hle_movie.cpp
          th = std::thread([this] { run(); });
          if (ev_in) hle_sysevent_signal(ev_in);
      }
-@@ -413,7 +446,7 @@ struct Dec {
+@@ -413,7 +447,7 @@ struct Dec {
          if (th.joinable()) th.join();
          std::lock_guard<std::mutex> l(m);
          started = false;
@@ -354,7 +362,7 @@ diff --git a/runtime/hle_movie.cpp b/runtime/hle_movie.cpp
      }
      void clear() {                         // flush: drop queued input and decoded output
          std::lock_guard<std::mutex> l(m);
-@@ -438,6 +471,12 @@ static void d_configure(Ctx* c) {
+@@ -438,6 +472,12 @@ static void d_configure(Ctx* c) {
      if (m) {
          auto it = m->kv.find("width"); if (it != m->kv.end()) d->w = (int)it->second.i;
          it = m->kv.find("height"); if (it != m->kv.end()) d->h = (int)it->second.i;
@@ -367,7 +375,7 @@ diff --git a/runtime/hle_movie.cpp b/runtime/hle_movie.cpp
      }
      MLOG("[movie] Decoder::Configure %dx%d (type %d, output format %d, mode %d)\n", d->w, d->h, d->type, d->fmt, d->mode);
      c->x[0] = d->w > 0 && d->h > 0 ? kOk : kErr;
-@@ -448,6 +487,7 @@ static void d_events(Ctx* c) {          // RegisterClientEvents(DecoderEvents*):
+@@ -448,6 +488,7 @@ static void d_events(Ctx* c) {          // RegisterClientEvents(DecoderEvents*):
      c->x[0] = kOk;
  }
  static void fill_format(Dec* d, MD* m) {
@@ -375,7 +383,39 @@ diff --git a/runtime/hle_movie.cpp b/runtime/hle_movie.cpp
      m->str("mime", "video/raw"); m->i32("width", d->w); m->i32("height", d->h); m->i32("stride", d->w); m->i32("slice-height", d->h);
      m->i32("color-format", 21 /* YUV420SemiPlanar */); m->rect("crop", 0, 0, d->w - 1, d->h - 1);
  }
-@@ -526,6 +566,7 @@ static void d_acquire_out(Ctx* c) {     // AcquireOutputBufferIndex(int* index,
+@@ -514,10 +555,30 @@ static void frame_md5(Dec* d, int s) {
+     fprintf(f, "%llu %lld %s\n", (unsigned long long)(d->taken - 1), (long long)d->out_pts[s], h);
+     fflush(f);
+ }
++static bool video_on_time() {
++    static const int v = [] { const char* e = getenv("TOTK_VIDEO_ON_TIME"); return e && *e == '0' ? 0 : 1; }();
++    return v != 0;
++}
+ static void d_acquire_out(Ctx* c) {     // AcquireOutputBufferIndex(int* index, long* pts, uint32* flags, int* remaining)
+     Dec* d = dec(c); std::lock_guard<std::mutex> l(d->m);
+     if (d->ready.empty()) { if (c->x[4]) *(s32*)c->x[4] = 0; c->x[0] = kAgain; return; }
+-    int s = d->ready.front(); d->ready.pop_front();
++    int s = d->ready.front();
++    // A video frame goes to the game at its own time (its pts from the first one, on the wall clock), not one per game frame:
++    // Pokemon UNITE takes one each frame it draws, so at a 120 cap the 30 fps opening ran 4x (2788 frames in ~12 s, against
++    // 226 at 30). Until it is due the game is told "again" and keeps showing the last one, as when the decoder is behind;
++    // the frame-rate cap stays the player's (hle_vi.cpp video_fps: 0 for this game). A pts jump back or more than 2 s ahead
++    // (a new clip, a loop) restarts the clock, as does a frame over 0.5 s late (a pause: no catch-up burst). TOTK_VIDEO_ON_TIME=0: one per game frame (old).
++    if (!d->aac && !(d->out_flags[s] & 4) && video_on_time()) {
++        const int64_t t = now_ms(), pts = d->out_pts[s];
++        if (d->clock_pts < 0 || pts < d->clock_pts || pts - d->clock_pts > 2000000) { d->clock_pts = pts; d->clock_ms = t; }
++        else if (t < d->clock_ms + (pts - d->clock_pts) / 1000 - 2) {
++            if (c->x[4]) *(s32*)c->x[4] = (s32)d->ready.size();
++            c->x[0] = kAgain;
++            return;
++        }
++        else if (t - d->clock_ms > 500 + (pts - d->clock_pts) / 1000) { d->clock_pts = pts; d->clock_ms = t; }   // (far behind: no catch-up burst)
++    }
++    d->ready.pop_front();
+     d->out_state[s] = Dec::OGAME;
+     *(s32*)c->x[1] = s;
+     if (c->x[2]) *(s64*)c->x[2] = d->out_pts[s];
+@@ -526,6 +587,7 @@ static void d_acquire_out(Ctx* c) {     // AcquireOutputBufferIndex(int* index,
      // (a frame the game takes counts as video playing: hle_vi.cpp paces at the video's rate while they come. The game
      // uploads the NV12 planes itself, so textures.c's renderer_upload_rgba never saw this player's frames and the
      // pace never started)
@@ -383,7 +423,16 @@ diff --git a/runtime/hle_movie.cpp b/runtime/hle_movie.cpp
      if (!(d->out_flags[s] & 4)) renderer_note_video_frame();
      if (!(d->out_flags[s] & 4)) {
          int64_t t = now_ms();
-@@ -557,7 +598,7 @@ static void d_get_out(Ctx* c) { get_out(c, false); }
+@@ -534,7 +596,7 @@ static void d_acquire_out(Ctx* c) {     // AcquireOutputBufferIndex(int* index,
+         frame_md5(d, s);
+     } else {
+         played(d);
+-        d->taken = 0; d->frames = 0; d->first_take_ms = d->last_take_ms = 0;   // (a Decoder the game reuses: the next movie counts afresh)
++        d->taken = 0; d->frames = 0; d->first_take_ms = d->last_take_ms = 0; d->clock_pts = -1;   // (a Decoder the game reuses: the next movie counts afresh)
+     }
+     c->x[0] = kOk;
+ }
+@@ -557,7 +619,7 @@ static void d_get_out(Ctx* c) { get_out(c, false); }
  static void d_get_out_md(Ctx* c) { get_out(c, true); }
  static void d_out_size(Ctx* c) {        // GetOutputBufferSize(int*, int*)
      Dec* d = dec(c);
@@ -392,7 +441,7 @@ diff --git a/runtime/hle_movie.cpp b/runtime/hle_movie.cpp
      if (c->x[2]) *(s32*)c->x[2] = kOut;
      c->x[0] = kOk;
  }
-@@ -680,3 +721,17 @@ HLE_AS(movie_BufferSetData, "_ZN5movie6Buffer18SetDataAndCapacityEPvm") {
+@@ -680,3 +742,17 @@ HLE_AS(movie_BufferSetData, "_ZN5movie6Buffer18SetDataAndCapacityEPvm") {
      mv::GBuffer* b = (mv::GBuffer*)c->x[0]; b->owns = 0; b->base = c->x[1]; b->capacity = c->x[2];
  }
  HLE_AS(movie_BufferSetRange, "_ZN5movie6Buffer8SetRangeEii") { mv::GBuffer* b = (mv::GBuffer*)c->x[0]; b->offset = (s32)c->x[1]; b->size = (s32)c->x[2]; }
@@ -541,6 +590,58 @@ diff --git a/runtime/hle_os_thread.cpp b/runtime/hle_os_thread.cpp
  HLE_AS(os_SetDyingMessageRegion, "_ZN2nn2os21SetDyingMessageRegionEmm") { c->x[0] = 0; }
 +
 +#include "unite_threads.inc"
+diff --git a/runtime/hle_vi.cpp b/runtime/hle_vi.cpp
+--- a/runtime/hle_vi.cpp
++++ b/runtime/hle_vi.cpp
+@@ -2,6 +2,7 @@
+ // display, layer and native window are opaque tokens. The display's vsync SystemEvent is signalled by a host thread
+ // at 60 Hz (auto-clear): the game's main loop waits on it every frame.
+ #include "hle.h"
++#include "nxr_game.h"
+ #include "totk_version.h"
+ #include "pace_adapt.h"
+ #include "pace_ladder.h"
+@@ -360,7 +361,8 @@ static std::atomic<bool> g_load_fast{false};
+ static std::atomic<bool> g_video_on{false};
+ static int video_fps(void) {
+     static int v = -1;
+-    if (v < 0) { const char *e = getenv("TOTK_VIDEO_FPS"); v = e && *e ? std::min(std::max(atoi(e), 0), 240) : 30; }
++    // (Pokemon UNITE: 0, the cap: hle_movie.cpp gives its videos their frames on time, and its menus run over a video)
++    if (v < 0) { const char *e = getenv("TOTK_VIDEO_FPS"); v = e && *e ? std::min(std::max(atoi(e), 0), 240) : NXR_GAME_TOTK ? 30 : 0; }
+     return v;
+ }
+ static std::atomic<unsigned> g_pace_epoch{0};   // (+1 when the loading pace starts or ends: the speed fix restarts its mean)
+@@ -738,6 +740,10 @@ static void load_track(void) {
+         if (heavy_since.time_since_epoch().count() == 0) heavy_since = now;
+     } else heavy_since = {};
+     bool to = on ? ppf >= 30 : heavy_since.time_since_epoch().count() && now - heavy_since >= std::chrono::seconds(1);
++    // (Pokemon UNITE draws a match in 2 render passes a frame: the pass count never told its gameplay, so caps above 120,
++    // Unlocked and Steady fell to the game's interval, unpaced (190-210 fps whatever was set). Its screens are all
++    // played at the player's rate; loading has no pass signature there.)
++    if (!NXR_GAME_TOTK) to = true;
+     {   // a load on screen (g_load_fast, above)
+         static u64 light_rd;
+         static bool light_was, loading_seen;
+@@ -1092,6 +1098,10 @@ static void vi_pace_wait(int interval) {
+         if (on) fps = title_fps;
+     }
+     if (audio_fps_max() && fps > audio_fps_max()) fps = audio_fps_max();   // (a TOTK_FPS or title rate above it; see audio_fps_max)
++    // Pokemon UNITE never waits on the vsync event (g_vsync_ev unset), so the interval wait below returned at once: "30
++    // (the game's own)" and 60 ran unpaced (190-200 fps, 2026-12-17). There every rate is paced on the clock, 30 included.
++    const bool clock_only = !NXR_GAME_TOTK && !g_vsync_ev.load();
++    if (clock_only && fps == 0 && unlock_mode() == 0) fps = 30;
+     // TOTK_WARMUP=1 (shader warm-up only, tools/linux/warmup.sh, 2026-10-17): the game is paced at 10 fps so its own threads
+     // (and their share of the Steam Deck's power budget) go to the shader compile workers; only the title screen runs.
+     // ("play now" on the warm-up screen ends this pacing: exec.c vk_precompile_play_now)
+@@ -1113,7 +1123,7 @@ static void vi_pace_wait(int interval) {
+     // TOTK_FPS=90/120/144... (above the 60 Hz vsync tick) or 31..59 (e.g. 40 / 45 / 50 for a Steam Deck screen set to that
+     // refresh rate): pace on the clock (high-res timer); a late frame
+     // (a quick menu, d-pad held: Switch timing below like at 60 fps, else its background goes black; 2026-10-17)
+-    if ((fps > 60 || (fps > 30 && fps < 60) || (video_pace && 60 % fps != 0) || (steady_play && fps >= 60 && !load_pace &&
++    if ((fps > 60 || (fps > 30 && fps < 60) || (clock_only && fps > 0) || (video_pace && 60 % fps != 0) || (steady_play && fps >= 60 && !load_pace &&
+                                                                               !video_pace)) && !g_dpad_switch_timing) {
+         // (not with FG on a fixed refresh: its real frames pace on the rung ladder below, which steps down to a rate the
+         // game holds; the vblank count did not, and a game short of the 120-real target ran unpaced, its generated frames
 diff --git a/runtime/movie_core.h b/runtime/movie_core.h
 --- a/runtime/movie_core.h
 +++ b/runtime/movie_core.h
@@ -918,6 +1019,18 @@ diff --git a/runtime/pc_overlay.cpp b/runtime/pc_overlay.cpp
              const int keys = amiibo + (with_amiibo ? 1 : 0), tabs = keys + (with_keys ? 1 : 0);
              if (with_keys && ImGui::BeginTabItem((std::string(pc_tr("Keys")) + "###Keys").c_str(), nullptr, want == keys ? ImGuiTabItemFlags_SetSelected : 0)) {
                  cur = keys;
+diff --git a/runtime/pc_settings.cpp b/runtime/pc_settings.cpp
+--- a/runtime/pc_settings.cpp
++++ b/runtime/pc_settings.cpp
+@@ -1113,7 +1113,7 @@ const pc_setting k_engine[] = {
+      "refresh rate (60 to 240), loading screens at the game's own pace. Steady: unlocked, but held at the highest rate "
+      "the scene keeps, in whole refreshes of the monitor (240, 120, 80, 60 on a 240 Hz one), instead of swinging. 40 and 45: "
+      "for a PC that cannot hold 60; smooth on a monitor whose refresh they divide (40 on 120 Hz, 45 on 90 or 180 Hz) or "
+-     "with VRR, uneven on a fixed 60 Hz.", "30", V_FPS, N_FPS, 0, 0, 0, 0, nullptr, fps_env, fps_apply, nullptr},
++     "with VRR, uneven on a fixed 60 Hz.", "60", V_FPS, N_FPS, 0, 0, 0, 0, nullptr, fps_env, fps_apply, nullptr},
+     {"display.steady_floor", "Graphics", "Display", "Steady's lowest rate", "TOTK_STEADY_FLOOR. Frame rate Steady only: "
+      "the lowest rate it holds. 20 or 15 keep a PC that cannot hold 30 even (3 or 4 refreshes a frame on 60 Hz).", "30",
+      V_STEADY_FLOOR, N_STEADY_FLOOR, 0, 0, 0, 0, "TOTK_STEADY_FLOOR", nullptr, steady_floor_apply, nullptr},
 diff --git a/runtime/pc_shot.cpp b/runtime/pc_shot.cpp
 --- a/runtime/pc_shot.cpp
 +++ b/runtime/pc_shot.cpp
@@ -1639,7 +1752,62 @@ diff --git a/runtime/nvn/vulkan/exec.c b/runtime/nvn/vulkan/exec.c
  }
  // Fixed-function state that isn't part of a pipeline is set explicitly on every bind (it persists across pipelines).
  static void dyn_defaults(VkCommandBuffer cb) {
-@@ -15861,6 +15856,39 @@ static bool oqa_has(uint64_t a) {
+@@ -15211,6 +15206,54 @@ static void copy_texture(const TexRefRec *src, const TexRefRec *dst, uint64_t fl
+         vkCmdResolveImage(cb, s->image, VK_IMAGE_LAYOUT_GENERAL, d->image, VK_IMAGE_LAYOUT_GENERAL, 1, &rv);
+         return;
+     }
++    // A multisampled colour source copied into a single-sampled texture of another host size (2026-12-17: the opening
++    // movie's 2x MSAA 1920x1080 target copied each frame into the canvas texture, at 2527x1421 above 1080p): no resolve
++    // can scale, and this copy used to be dropped, so the screen kept the last frame it got (the movie frozen, or black
++    // from the start). Resolved into a staging image of the source rectangle's size, then blitted (filtered if asked)
++    // onto the destination rectangle. LARECOMP_MSAA_SCALED_COPY=0: dropped (old).
++    if (s->samples > 1 && d->samples == 1 && s->format == d->format && sa == VK_IMAGE_ASPECT_COLOR_BIT && da == VK_IMAGE_ASPECT_COLOR_BIT &&
++        (sw != dw || sh != dh)) {
++        static int on = -1;
++        if (on < 0) { const char *e = getenv("LARECOMP_MSAA_SCALED_COPY"); on = !(e && *e == '0'); }
++        static struct { VkImage img; VmaAllocation mem; VkFormat fmt; uint32_t w, h; } stage[2];
++        static int next;
++        const VkFormatFeatureFlags ff = fmt_features(d->format);
++        if (on && (ff & VK_FORMAT_FEATURE_BLIT_SRC_BIT) && (ff & VK_FORMAT_FEATURE_BLIT_DST_BIT)) {
++            int k = 0;
++            while (k < 2 && !(stage[k].img && stage[k].fmt == s->format && stage[k].w == (uint32_t)sw && stage[k].h == (uint32_t)sh)) k++;
++            if (k == 2) {
++                k = next++ & 1;
++                if (stage[k].img) vk_defer_image(stage[k].img, stage[k].mem);
++                stage[k].img = VK_NULL_HANDLE;
++                VkImageCreateInfo ci = {.sType = VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO, .imageType = VK_IMAGE_TYPE_2D, .format = s->format,
++                                        .extent = {(uint32_t)sw, (uint32_t)sh, 1}, .mipLevels = 1, .arrayLayers = 1,
++                                        .samples = VK_SAMPLE_COUNT_1_BIT, .tiling = VK_IMAGE_TILING_OPTIMAL,
++                                        .usage = VK_IMAGE_USAGE_TRANSFER_DST_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT};
++                VmaAllocationCreateInfo ai = {.usage = VMA_MEMORY_USAGE_AUTO_PREFER_DEVICE};
++                if (vmaCreateImage(g_vk.vma, &ci, &ai, &stage[k].img, &stage[k].mem, NULL) != VK_SUCCESS) stage[k].img = VK_NULL_HANDLE;
++                else {
++                    stage[k].fmt = s->format; stage[k].w = (uint32_t)sw; stage[k].h = (uint32_t)sh;
++                    vk_image_init_layout(cb, stage[k].img, VK_IMAGE_ASPECT_COLOR_BIT);
++                    static int nlog;
++                    if (nlog++ < 8)
++                        LOG("[copytex] multisampled %ux%u (x%d) copied into %ux%u: resolved, then scaled (%s)\n", (unsigned)sw, (unsigned)sh,
++                            (int)s->samples, (unsigned)dw, (unsigned)dh, (flags & 1) ? "linear" : "nearest");
++                }
++            }
++            if (stage[k].img) {
++                VkImageResolve rv = {.srcSubresource = {sa, slv, sly, 1}, .srcOffset = {sx0, sy0, 0}, .dstSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1},
++                                     .dstOffset = {0, 0, 0}, .extent = {(uint32_t)sw, (uint32_t)sh, 1}};
++                vkCmdResolveImage(cb, s->image, VK_IMAGE_LAYOUT_GENERAL, stage[k].img, VK_IMAGE_LAYOUT_GENERAL, 1, &rv);
++                vk_full_barrier(cb);
++                const bool lin = (flags & 1) && !rt_kind(st_->format) && (fmt_features(s->format) & VK_FORMAT_FEATURE_SAMPLED_IMAGE_FILTER_LINEAR_BIT);
++                VkImageBlit bl = {.srcSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1}, .srcOffsets = {{0, 0, 0}, {sw, sh, 1}},
++                                  .dstSubresource = {da, dlv, dly, 1}, .dstOffsets = {{dx0, dy0, 0}, {dx0 + dw, dy0 + dh, 1}}};
++                vkCmdBlitImage(cb, stage[k].img, VK_IMAGE_LAYOUT_GENERAL, d->image, VK_IMAGE_LAYOUT_GENERAL, 1, &bl,
++                               lin ? VK_FILTER_LINEAR : VK_FILTER_NEAREST);
++                return;
++            }
++        }
++    }
+     if (s->samples != d->samples) return;
+     if (sw == dw && sh == dh && s->format == d->format) {
+         VkImageCopy c = {.srcSubresource = {sa, slv, sly, 1}, .srcOffset = {sx0, sy0, 0}, .dstSubresource = {da, dlv, dly, 1},
+@@ -15861,6 +15904,39 @@ static bool oqa_has(uint64_t a) {
      for (unsigned i = 0; i < oqa_n; i++) if (oqa_tab[i] == a) return true;
      return false;
  }
@@ -1679,7 +1847,7 @@ diff --git a/runtime/nvn/vulkan/exec.c b/runtime/nvn/vulkan/exec.c
  static void exec_list(uint64_t handle, int depth) {
      if (!depth && ind_log()) {
          if (ind_lists && ind_lists % 60 == 0) {
-@@ -15920,7 +15948,12 @@ static void exec_list(uint64_t handle, int depth) {
+@@ -15920,7 +15996,12 @@ static void exec_list(uint64_t handle, int depth) {
              for (uint64_t i = 0; i < r->x[0] && depth < 8; i++) exec_list(h[i], depth + 1);
              break;
          }
