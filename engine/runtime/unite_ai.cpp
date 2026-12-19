@@ -5,6 +5,7 @@
 // No rank gets better statistics here. Ranks differ in how often they think, how far they look, which plays they know and how often they miss one.
 #include "hle.h"
 #include <algorithm>
+#include <chrono>
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
@@ -263,7 +264,21 @@ HOOK(2957a40) { if (!refuse_help(c, (int)c->x[2], (int)c->x[1])) o_2957a40(c); }
 // tests: how far the match runs behind the frames that have arrived
 G(2ce3dd0)
 extern double unite_speed_now();
+// [sync] every 10 s: how evenly the match steps move (15 a second, one every 67 ms; the player's Pokemon moves only when a step runs)
+static double sync_ms() { return std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now().time_since_epoch()).count(); }
+static void sync_track(u64 s) {
+    if (!s) return;
+    static double t0, last_cl, g_cl; static int steps, prev_cl = -1, hist[5];
+    double t = sync_ms(); int cl = *(int*)(s + 0x30);
+    if (!t0) t0 = last_cl = t;
+    if (cl != prev_cl) { double g = t - last_cl; if (prev_cl >= 0 && cl > prev_cl) { g_cl = std::max(g_cl, g); steps += cl - prev_cl; hist[g < 5 ? 0 : g < 40 ? 1 : g < 100 ? 2 : g < 400 ? 3 : 4]++; } prev_cl = cl; last_cl = t; }
+    if (t - t0 >= 10000) {
+        printf("[sync] %.0f s: %d match steps, longest wait %.0f ms; waits <5 ms %d, 5-40 %d, 40-100 %d, 100-400 %d, 400+ %d\n", (t - t0) / 1000, steps, g_cl, hist[0], hist[1], hist[2], hist[3], hist[4]);
+        fflush(stdout); t0 = t; steps = 0; g_cl = 0; memset(hist, 0, sizeof hist);
+    }
+}
 HOOK(2ce3290) {
+    sync_track(c->x[1]);
     if (double k = unite_speed_now(); k != 1) { float f = *(float*)&c->v[0] * (float)k; memcpy(&c->v[0], &f, 4); }
     if (ailog()) { static int n; static double sum; u64 s = c->x[1]; sum += *(float*)&c->v[0]; if (s && ++n % 120 == 0) { printf("[sync] client %d newest %d time %d want %.0f ratio %d wait %d delay %d game-sec %.1f\n", *(int*)(s + 0x30), *(int*)(s + 0x38), *(int*)(s + 0x34), *(double*)(s + 0x58), *(int*)(s + 0x60), *(int*)(s + 0xe0), *(int*)(s + 0xdc), sum); fflush(stdout); } }
     o_2ce3290(c);

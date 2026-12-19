@@ -610,6 +610,38 @@ diff --git a/runtime/hle_os_thread.cpp b/runtime/hle_os_thread.cpp
  HLE_AS(os_SetDyingMessageRegion, "_ZN2nn2os21SetDyingMessageRegionEmm") { c->x[0] = 0; }
 +
 +#include "unite_threads.inc"
+diff --git a/runtime/hle_time.cpp b/runtime/hle_time.cpp
+--- a/runtime/hle_time.cpp
++++ b/runtime/hle_time.cpp
+@@ -15,6 +15,7 @@ static_assert(sizeof(CalendarAdditionalInfo) == 0x18);
+ struct SteadyClockTimePoint { s64 time_point; u8 source_id[16]; };
+ static_assert(sizeof(SteadyClockTimePoint) == 0x18);
+ struct SystemClockContext { s64 offset; SteadyClockTimePoint steady; };
++static_assert(sizeof(SystemClockContext) == 0x20);
+ struct ClockSnapshot {
+     SystemClockContext user_context, network_context;   // 0x00, 0x20
+     s64 user_time, network_time;                         // 0x40, 0x48
+@@ -89,6 +90,20 @@ HLE_AS(time_ClockSnapshotCreate, "_ZN2nn4time13ClockSnapshot29CreateWithStandard
+     c->x[0] = 0;
+ }
+ #if !NXR_GAME_TOTK
++// The system clock's context: on a console it changes only when the clock is set, so it is fixed for the whole run here. Unity's
++// DateTime.UtcNow keeps the PosixTime it read with this context and adds the system tick to it while the context stays the same.
++// Missing, the context came back as stack junk, unlike on every call: the cache was rebuilt on every read, so UtcNow moved in whole
++// seconds and every timer built on it with it (the match logic thread stepped once a second: the "updates every few seconds" lag).
++static SystemClockContext system_context() {
++    static const SystemClockContext ctx = [] { SystemClockContext x = {}; x.steady = steady_now(); x.offset = now_posix() - x.steady.time_point; return x; }();
++    return ctx;
++}
++HLE_AS(time_UserGetSystemClockContext, "_ZN2nn4time23StandardUserSystemClock21GetSystemClockContextEPNS0_18SystemClockContextE") {
++    *(SystemClockContext*)c->x[0] = system_context(); c->x[0] = 0;
++}
++HLE_AS(time_NetworkGetSystemClockContext, "_ZN2nn4time26StandardNetworkSystemClock21GetSystemClockContextEPNS0_18SystemClockContextE") {
++    *(SystemClockContext*)c->x[0] = system_context(); c->x[0] = 0;
++}
+ // CreateWithAdjustableSystemClock (SDK 11.4): the same snapshot (the PC's clock is the only clock)
+ HLE_AS(time_ClockSnapshotCreateAdjustable, "_ZN2nn4time13ClockSnapshot31CreateWithAdjustableSystemClockEPS1_") { hle_time_ClockSnapshotCreate(c); }
+ #endif
 diff --git a/runtime/hle_vi.cpp b/runtime/hle_vi.cpp
 --- a/runtime/hle_vi.cpp
 +++ b/runtime/hle_vi.cpp
