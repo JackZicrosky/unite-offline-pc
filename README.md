@@ -13,7 +13,7 @@ a game server on your own PC. You play against bots or with friends on your netw
 | PS5, Xbox and Switch controllers, keyboard | PS5 layout used |
 | Six bot ranks, callouts answered, picks by rank, the game's hidden help for bots switched off | measured; see [docs/AI.md](docs/AI.md) |
 | Hosting and joining (password, search, reconnect) | a match was played through the tunnel on one PC; **two separate PCs: not tested yet** |
-| Event battles outside their dates (Quick and Custom Battle): Halloween, Snowball, Eevee Appeal-o-rama, Catch 'Em, Dragon Dustup ... | all selectable; Eevee Appeal-o-rama played to the end, the others not yet |
+| Event battles outside their dates (Quick and Custom Battle): Halloween, Snowball, Eevee Appeal-o-rama, Catch 'Em, Dragon Dustup ... | all selectable; Halloween, Snowball, Eevee Appeal-o-rama, Catch 'Em, Dragon Dustup and Mer Stadium played to the end with bots |
 | Event days: set the calendar to any day from July 2021 to February 2025 | the lobby and the event dates follow; not every event was tried |
 | Custom Battle: choose seats and teams, bots in any seat | seats and bots tried |
 | Settings window: F10, or L3 + R3 | graphics, controls, sound, bots, online, events, icon |
@@ -70,6 +70,7 @@ are held for an uneven number of refreshes (120 on 180 Hz alternates 1 and 2).
 
 - Bots play with the game's own brains plus rank, paths, picks and callouts. Planning for the whole team exists but loses more than it wins, so it is off ([docs/AI.md](docs/AI.md)).
 - Event days open the event maps and dates; event missions, shops and prizes were not checked one by one.
+- Lucky Ice Pops (scratch card): the page and the eaten count work, but the reveal after eating stays on "Press A to proceed". The prize lists were never in the 1.17.2 data.
 - Checked on one PC (Ryzen 5 5600X, RTX 3060). From a dump, `unpack` to `translate` and the server's tables were compared with the author's build and gave identical files;
   **the whole chain on a fresh PC has not been tried by anyone yet.**
 - Only version 1.17.2. Other versions have other addresses and will not build.

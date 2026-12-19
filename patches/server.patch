@@ -231,19 +231,42 @@ diff --git a/src/SpiritUnite.Core/Battle/DeskManager.cs b/src/SpiritUnite.Core/B
 diff --git a/src/SpiritUnite.Core/Battle/RelayGame.cs b/src/SpiritUnite.Core/Battle/RelayGame.cs
 --- a/src/SpiritUnite.Core/Battle/RelayGame.cs
 +++ b/src/SpiritUnite.Core/Battle/RelayGame.cs
-@@ -189,6 +189,9 @@ public sealed class RelayGame
+@@ -189,6 +189,17 @@ public sealed class RelayGame
      public long? AllLeftAt { get; set; }
      public bool StragglersNoticed { get; set; }
      public int LoadTick { get; set; } = NoLoadTick;
 +    public TimeSpan LateMax { get; set; }
 +    public int LateCount { get; set; }
 +    public long LateSince { get; set; }
++    // (the player's command uploads per 10 s, for the relay timing line)
++    public long LastUploadAt { get; set; }
++    public TimeSpan UploadGapMax { get; set; }
++    public int Uploads { get; set; }
++    public int Commands { get; set; }
++    public int CommandsRepeated { get; set; }
++    public int CommandsDropped { get; set; }
++    public int UploadsDropped { get; set; }
      public int KFrapsNo { get; private set; }
      public bool Finished => Lifecycle == RelayGameLifecycle.Stopped;
      public bool FrameStoreFull { get; private set; }
 diff --git a/src/SpiritUnite.Core/Battle/RelayManager.cs b/src/SpiritUnite.Core/Battle/RelayManager.cs
 --- a/src/SpiritUnite.Core/Battle/RelayManager.cs
 +++ b/src/SpiritUnite.Core/Battle/RelayManager.cs
+@@ -45,10 +45,10 @@ public sealed class RelayManager
+     private const int AcntObjType = 1;
+     private const int UsedTimeToleranceSeconds = 10;
+     private const double MillisecondsPerSecond = 1000;
+-    private const int MaxUperInfoPerReq = 8;
+-    private const int MaxUperBuffBytes = 512;
+-    private const int MaxBootInfoPerObjPerFrame = 16;
+-    private const int MaxBootInfoBytesPerObjPerFrame = 1024;
++    private const int MaxUperInfoPerReq = 64;
++    private const int MaxUperBuffBytes = 4096;
++    private const int MaxBootInfoPerObjPerFrame = 64;
++    private const int MaxBootInfoBytesPerObjPerFrame = 8192;
+     private const int MaxRepairRanges = 20;
+     private const int MaxRepairFrames = (int)PB_MACRO_CS_MAX_REPAIR_FRAP_NUM.PbCsMaxRepairFrapNum;
+     private const int MaxRepairBufBytes = 48 * 1024;
 @@ -79,6 +79,7 @@ public sealed class RelayManager
  
      private static readonly TimeSpan LoadTickInterval = TimeSpan.FromSeconds(1);
@@ -270,7 +293,65 @@ diff --git a/src/SpiritUnite.Core/Battle/RelayManager.cs b/src/SpiritUnite.Core/
          return fightSeconds < rules.StartSeconds ? $"surrender opens at {rules.StartSeconds} s, the fight is at {fightSeconds:F0} s"
              : seat.StartedSurrenderVotes >= rules.TimesLimit ? $"the trainer already started {seat.StartedSurrenderVotes} votes"
              : game.LastSurrenderTimes.TryGetValue(camp, out var last) && clock.GetUtcNow().ToUnixTimeSeconds() < last + rules.CDSeconds ? "the camp's surrender is in its cool down"
-@@ -1211,7 +1212,7 @@ public sealed class RelayManager
+@@ -1011,7 +1012,8 @@ public sealed class RelayManager
+         }
+         catch (InvalidDataException exception)
+         {
+-            logger.LogDebug("Desk {DeskID}: dropped a malformed command upload of uid {Uid}: {Reason}", game.Desk.DeskID, uid, exception.Message);
++            lock (game.Gate) game.UploadsDropped++;
++            logger.LogWarning("Desk {DeskID}: dropped a command upload of uid {Uid}: {Reason}", game.Desk.DeskID, uid, exception.Message);
+             return;
+         }
+ 
+@@ -1024,17 +1026,37 @@ public sealed class RelayManager
+             }
+ 
+             var dropped = 0;
++            var now = clock.GetTimestamp();
++            if (game.LastUploadAt != 0)
++            {
++                var gap = clock.GetElapsedTime(game.LastUploadAt, now);
++                game.UploadGapMax = gap > game.UploadGapMax ? gap : game.UploadGapMax;
++            }
++
++            game.LastUploadAt = now;
++            game.Uploads++;
+             foreach (var uper in request.UperInfo)
+             {
+-                if (!IsRelayableUper(game, uper, seat) || !seat.TryAcceptCmdSeq(uper.CmdSeq))
++                if (!IsRelayableUper(game, uper, seat))
+                 {
+                     dropped++;
+                     continue;
+                 }
+ 
++                if (!seat.TryAcceptCmdSeq(uper.CmdSeq))
++                {
++                    game.CommandsRepeated++;
++                    continue;
++                }
++
+                 if (!TryQueueCommand(game, seat, uper))
+                 {
+                     dropped++;
++                    game.CommandsDropped++;
++                }
++                else
++                {
++                    game.Commands++;
+                 }
+             }
+ 
+@@ -1066,7 +1088,7 @@ public sealed class RelayManager
+     private bool TryQueueCommand(RelayGame game, RelaySeat seat, pbCSDT_GAMING_SYNC_INFO uper)
+     {
+         var objId = seat.ObjId;
+-        var existing = game.PendingBootInfo.FindIndex(command => command.ObjID == objId && command.SyncType == uper.SyncType && !IsInjected(command));
++        var existing = -1;   // (every command of a frame is kept, in order)
+         var replacedBytes = existing >= 0 ? game.PendingBootInfo[existing].Buff.Length : 0;
+         var objCommands = game.PendingBootInfo.Count(command => command.ObjID == objId && !IsInjected(command));
+         if ((existing < 0 && objCommands >= MaxBootInfoPerObjPerFrame)
+@@ -1211,7 +1233,7 @@ public sealed class RelayManager
                  return new pbSCMultgameGameoverRsp { ResultInfo = Refusal(PB_ENUM_RES_ERROR_CODE.PbErrDeskStateInvalid) };
              }
  
@@ -279,7 +360,7 @@ diff --git a/src/SpiritUnite.Core/Battle/RelayManager.cs b/src/SpiritUnite.Core/
              if (FindGameoverFault(game, seat.Human, request, fightSeconds) is { } fault)
              {
                  logger.LogWarning("Desk {DeskID}: refused the game over of uid {Uid}: {Fault}", game.Desk.DeskID, uid, fault.Reason);
-@@ -1303,7 +1304,7 @@ public sealed class RelayManager
+@@ -1303,7 +1325,7 @@ public sealed class RelayManager
      private SeatCompletion CompleteJudge(RelayGame game, RelaySeat judge, pbCSMultgameGameoverReq agreed, bool sendsFinalRsp)
      {
          judge.QueueSettlement();
@@ -288,7 +369,7 @@ diff --git a/src/SpiritUnite.Core/Battle/RelayManager.cs b/src/SpiritUnite.Core/
          return new SeatCompletion(new BattleResult(game.Desk, judge.Human, agreed.Clone(), game.GameStartTime, fightSeconds, IsSurrenderEnd: game.EndedBySurrender), sendsFinalRsp);
      }
  
-@@ -1514,7 +1515,7 @@ public sealed class RelayManager
+@@ -1514,7 +1536,7 @@ public sealed class RelayManager
      {
          game.EndFight();
          var agreed = game.FindAgreedGameover();
@@ -297,7 +378,7 @@ diff --git a/src/SpiritUnite.Core/Battle/RelayManager.cs b/src/SpiritUnite.Core/
          var completions = new List<SeatCompletion>();
          foreach (var seat in game.Seats.Values.Where(seat => !seat.HasSettlement))
          {
-@@ -1717,7 +1718,23 @@ public sealed class RelayManager
+@@ -1717,7 +1739,25 @@ public sealed class RelayManager
                      return;
                  }
  
@@ -311,17 +392,19 @@ diff --git a/src/SpiritUnite.Core/Battle/RelayManager.cs b/src/SpiritUnite.Core/
 +                {
 +                    if (game.Phase == RelayGamePhase.Fighting)
 +                    {
-+                        logger.LogInformation("Desk {DeskID} relay timing: latest wake {LateMs:F0} ms late, {LateCount} wakes over 50 ms late in 10 s", game.Desk.DeskID, game.LateMax.TotalMilliseconds, game.LateCount);
++                        logger.LogInformation("Desk {DeskID} relay timing: latest wake {LateMs:F0} ms late, {LateCount} wakes over 50 ms late in 10 s; player uploads {Uploads} (longest gap {GapMs:F0} ms), commands {Commands} relayed, {Repeated} repeats, {Dropped} dropped, {UploadsDropped} uploads refused", game.Desk.DeskID, game.LateMax.TotalMilliseconds, game.LateCount, game.Uploads, game.UploadGapMax.TotalMilliseconds, game.Commands, game.CommandsRepeated, game.CommandsDropped, game.UploadsDropped);
 +                    }
 +
 +                    game.LateSince = clock.GetTimestamp();
 +                    game.LateMax = TimeSpan.Zero;
 +                    game.LateCount = 0;
++                    game.Uploads = game.Commands = game.CommandsRepeated = game.CommandsDropped = game.UploadsDropped = 0;
++                    game.UploadGapMax = TimeSpan.Zero;
 +                }
              }
          }
          catch (OperationCanceledException) when (stopped.IsCancellationRequested)
-@@ -1905,7 +1922,7 @@ public sealed class RelayManager
+@@ -1905,7 +1945,7 @@ public sealed class RelayManager
              return new RelayStep([.. sends], completions, Finishes: false, LoadTickInterval);
          }
  
@@ -330,7 +413,7 @@ diff --git a/src/SpiritUnite.Core/Battle/RelayManager.cs b/src/SpiritUnite.Core/
          if (due > game.KFrapsNo)
          {
              if (game.Pause is null)
-@@ -1923,7 +1940,7 @@ public sealed class RelayManager
+@@ -1923,7 +1963,7 @@ public sealed class RelayManager
              AddFrameSends(game, firstNew, sends);
          }
  
@@ -339,6 +422,31 @@ diff --git a/src/SpiritUnite.Core/Battle/RelayManager.cs b/src/SpiritUnite.Core/
          var wait = nextDue - clock.GetElapsedTime(game.FightStartedAt);
          return new RelayStep([.. sends], completions, Finishes: false, wait > MinFrameWait ? wait : MinFrameWait);
      }
+diff --git a/src/SpiritUnite.Core/Database/Repositories/ActivityExchangeRepository.cs b/src/SpiritUnite.Core/Database/Repositories/ActivityExchangeRepository.cs
+--- a/src/SpiritUnite.Core/Database/Repositories/ActivityExchangeRepository.cs
++++ b/src/SpiritUnite.Core/Database/Repositories/ActivityExchangeRepository.cs
+@@ -42,6 +42,21 @@ public sealed class ActivityExchangeRepository(DataOptions options)
+             .ToDictionaryAsync(row => row.ExchangeID, row => new ActivityExchangeState(row.DoneCount, row.Notify));
+     }
+ 
++    // A plain counter on a row of this table (Lucky Ice Pops keeps its counts under negative ids, see ScratchCardHandlers)
++    public async Task<int> AddDoneCountAsync(ulong gameUlongUID, int exchangeID, int add)
++    {
++        await using var database = new DataConnection(options);
++        var done = await database.GetTable<RoleActivityExchange>()
++            .Where(row => row.GameUlongUID == gameUlongUID && row.ExchangeID == exchangeID)
++            .Select(row => row.DoneCount)
++            .FirstOrDefaultAsync();
++        var now = (int)Math.Min(int.MaxValue, (long)done + add);
++        await database.GetTable<RoleActivityExchange>().InsertOrUpdateAsync(
++            () => new RoleActivityExchange { GameUlongUID = gameUlongUID, ExchangeID = exchangeID, DoneCount = now },
++            _ => new RoleActivityExchange { DoneCount = now });
++        return now;
++    }
++
+     public async Task<int> LoadNotifyAsync(ulong gameUlongUID, int exchangeID)
+     {
+         await using var database = new DataConnection(options);
 diff --git a/src/SpiritUnite.Core/Database/Repositories/BagRepository.cs b/src/SpiritUnite.Core/Database/Repositories/BagRepository.cs
 --- a/src/SpiritUnite.Core/Database/Repositories/BagRepository.cs
 +++ b/src/SpiritUnite.Core/Database/Repositories/BagRepository.cs

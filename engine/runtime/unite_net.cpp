@@ -98,12 +98,34 @@ static void relay_track(bool in) {
         t0 = now; n_in = n_out = 0; gap_in = gap_out = 0;
     }
 }
+// Every flow's traffic for the lag reports: per 10 s, packets and bytes each way and the longest silence each way, per
+// (TCP/UDP, local server port). A match's frames and the player's commands show here, whichever way they go.
+static void flow_track(bool udp, int port, bool in, size_t bytes) {
+    using clk = std::chrono::steady_clock;
+    struct F { u64 n[2] = {}, b[2] = {}; double gap[2] = {}; clk::time_point last[2]; };
+    static std::mutex m; static std::map<int, F> fl; static clk::time_point t0;
+    std::lock_guard<std::mutex> l(m);
+    const auto now = clk::now();
+    if (t0.time_since_epoch().count() == 0) t0 = now;
+    F& f = fl[(udp ? 100000 : 0) + port]; const int d = in ? 0 : 1;
+    if (f.last[d].time_since_epoch().count()) { const double g = std::chrono::duration<double, std::milli>(now - f.last[d]).count(); if (g > f.gap[d]) f.gap[d] = g; }
+    f.last[d] = now; f.n[d]++; f.b[d] += bytes;
+    if (now - t0 >= std::chrono::seconds(10)) {
+        for (auto& [k, v] : fl) if (v.n[0] + v.n[1] >= 20)
+            printf("[flow] 10 s %s %d: in %llu (%llu B, gap %.0f ms), out %llu (%llu B, gap %.0f ms)\n", k >= 100000 ? "udp" : "tcp", k % 100000,
+                   (unsigned long long)v.n[0], (unsigned long long)v.b[0], v.gap[0], (unsigned long long)v.n[1], (unsigned long long)v.b[1], v.gap[1]);
+        fflush(stdout);
+        for (auto& [k, v] : fl) { v.n[0] = v.n[1] = v.b[0] = v.b[1] = 0; v.gap[0] = v.gap[1] = 0; }
+        t0 = now;
+    }
+}
 static s64 do_recv(Sock* k, void* b, size_t n, int fl, GAddr* from) {
     int wf = fl & (MSG_PEEK | MSG_OOB); bool nb = k->nb || fl & 0x80; size_t got = 0;
     for (;;) {
         sockaddr_in h{}; int hl = sizeof h; int r = recvfrom(k->s, (char*)b + got, (int)(n - got > 1 << 20 ? 1 << 20 : n - got), wf, (sockaddr*)&h, &hl), w = r < 0 ? WSAGetLastError() : 0;
         if (w == WSAEMSGSIZE) { r = (int)n; w = 0; }
-        if (!w) { if (k->udp && r > 0 && ntohs(h.sin_port) == 10003 && !(wf & MSG_PEEK)) relay_track(true); got += r; if (from) { *from = k->peer; if (k->udp) { std::lock_guard<std::mutex> l(g_m); auto it = k->from.find(ntohs(h.sin_port)); if (it != k->from.end()) *from = it->second; else { *from = {16, 2, h.sin_port, h.sin_addr.s_addr, {}}; } } from->len = 16; from->fam = 2; }
+        if (!w) { if (r > 0 && !(wf & MSG_PEEK)) flow_track(k->udp, k->udp ? ntohs(h.sin_port) : ntohs(to_host(k->peer).sin_port), true, (size_t)r);
+            if (k->udp && r > 0 && ntohs(h.sin_port) == 10003 && !(wf & MSG_PEEK)) relay_track(true); got += r; if (from) { *from = k->peer; if (k->udp) { std::lock_guard<std::mutex> l(g_m); auto it = k->from.find(ntohs(h.sin_port)); if (it != k->from.end()) *from = it->second; else { *from = {16, 2, h.sin_port, h.sin_addr.s_addr, {}}; } } from->len = 16; from->fam = 2; }
             if (fl & 0x40 && r > 0 && got < n && !k->udp) continue; return (s64)got; }
         if (w != WSAEWOULDBLOCK || nb) { if (got) return (s64)got; return fail(w); }
         if (!wait(k, POLLRDNORM, k->rto)) { t_err = gEAGAIN; return -1; }
@@ -115,7 +137,7 @@ static s64 do_send(Sock* k, const void* b, size_t n, int fl, const GAddr* to) {
     for (;;) {
         if (k->udp && ntohs(to ? h.sin_port : to_host(k->peer).sin_port) == 10003) relay_track(false);
         int r = to && !k->connected ? sendto(k->s, (const char*)b, (int)n, 0, (sockaddr*)&h, sizeof h) : send(k->s, (const char*)b + done, (int)(n - done), 0), w = r < 0 ? WSAGetLastError() : 0;
-        if (!w) { done += r; if (done >= n || k->udp || k->nb) return (s64)done; continue; }
+        if (!w) { if (r > 0) flow_track(k->udp, ntohs(to ? h.sin_port : to_host(k->peer).sin_port), false, (size_t)r); done += r; if (done >= n || k->udp || k->nb) return (s64)done; continue; }
         if (w != WSAEWOULDBLOCK || k->nb || fl & 0x80) { if (done) return (s64)done; return fail(w); }
         if (!wait(k, POLLWRNORM, k->sto)) { t_err = gEAGAIN; return -1; }
     }
