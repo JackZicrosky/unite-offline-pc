@@ -975,6 +975,26 @@ diff --git a/src/SpiritUnite.Core/Game/Room/RoomManager.cs b/src/SpiritUnite.Cor
              new CpuMatchFillerRules(
                  RankedMatch.GetRankedMatchUnlockLevel(gameData, notices),
                  RankedMatch.FindCurrentSeason(gameData, clock.GetUtcNow()).Season.SeasonId,
+diff --git a/src/SpiritUnite.Core/Game/Room/RoomMaps.cs b/src/SpiritUnite.Core/Game/Room/RoomMaps.cs
+--- a/src/SpiritUnite.Core/Game/Room/RoomMaps.cs
++++ b/src/SpiritUnite.Core/Game/Room/RoomMaps.cs
+@@ -16,8 +16,15 @@ public static class RoomMaps
+         _ => PB_ENUM_RES_MATCHMAPSUBMODE.PbMatchMapSubModeInvalid,
+     };
+ 
++    /// <remarks>Also the limited-time battles 1.17.2's table hides (tools/event_tables.py lists them for the game too).</remarks>
+     public static bool IsListed(GameData gameData, int mapId) =>
+-        gameData.SceneMap.Find(mapId) is { ShowInList: ListedMap };
++        gameData.SceneMap.Find(mapId) is { ShowInList: ListedMap } || IsEventBattle(gameData, mapId);
++
++    /// <summary>Full-Fury Battle and Pika Party (and their custom-battle twins): ended before 1.17.2, so its table hides them.</summary>
++    public static readonly IReadOnlySet<int> HiddenEventBattles = new HashSet<int> { 403, 404, 90006, 90011 };
++
++    public static bool IsEventBattle(GameData gameData, int mapId) =>
++        HiddenEventBattles.Contains(mapId) && gameData.SceneMap.Find(mapId) is not null;
+ 
+     public static pbScene_Map? FindDefaultMap(GameData gameData, int mapSubMode, IReadOnlySet<int> playableMaps, DateTimeOffset now) =>
+         FindOpenRotationMap(gameData, mapSubMode, playableMaps, now)
 diff --git a/src/SpiritUnite.Core/Game/Room/SceneMapOpening.cs b/src/SpiritUnite.Core/Game/Room/SceneMapOpening.cs
 --- a/src/SpiritUnite.Core/Game/Room/SceneMapOpening.cs
 +++ b/src/SpiritUnite.Core/Game/Room/SceneMapOpening.cs
@@ -988,7 +1008,7 @@ diff --git a/src/SpiritUnite.Core/Game/Room/SceneMapOpening.cs b/src/SpiritUnite
 +
 +    /// <summary>"events.modes = all": every limited-time battle (Halloween, Snowball Battle, Pika Party...) is open, whatever the calendar says.</summary>
 +    private static bool IsOpenedByPlayer(GameData gameData, int sceneId) =>
-+        LocalSettings.Get("events.modes", "all") == "all" && gameData.SceneMap.Find(sceneId) is { GameType: VersusGameType, MapSubMode: QuickSubMode or CustomSubMode, ShowInList: 1 };
++        LocalSettings.Get("events.modes", "all") == "all" && (gameData.SceneMap.Find(sceneId) is { GameType: VersusGameType, MapSubMode: QuickSubMode or CustomSubMode, ShowInList: 1 } || RoomMaps.IsEventBattle(gameData, sceneId));
 +
      public static int CanUseTypeOf(GameData gameData, int sceneId, DateTimeOffset now) =>
 -        IsSceneMapOpening(gameData, sceneId, now) switch
