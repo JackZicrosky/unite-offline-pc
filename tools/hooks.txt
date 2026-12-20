@@ -35,3 +35,6 @@
 2cdc500
 2975190 BehaviacCommonAgent.AddSelfBuff (hidden help)
 2957a40 BehaviacCommonAgent.AddBuff (hidden help)
+308ed40 RolePhotoRenderCtrl.ProcessRolePhotoRender
+308fbc0 RolePhotoRenderCtrl.RenderPipeline_endCameraRendering
+308f770 RolePhotoRenderCtrl.ReadBackToTexture

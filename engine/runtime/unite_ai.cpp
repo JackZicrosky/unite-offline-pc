@@ -285,3 +285,20 @@ HOOK(2ce3290) {
 }
 // (with one player the client makes the frames itself)
 HOOK(2cdc500) { if (double k = unite_speed_now(); k != 1) { double f = *(double*)&c->v[0] * k; memcpy(&c->v[0], &f, 8); } o_2cdc500(c); }
+
+// Trainer photos: RolePhotoRenderCtrl renders a trainer once into a render texture (the pre-match loading screen's cards,
+// the profile card) and reads it back. The renderer skips a draw whose GPU program is not built yet (the frame on screen
+// is held instead), but nothing redraws a photo: a jacket or hat whose program was new was left out of it (the head
+// floating with no torso or arms). While a photo is taken every draw builds its program first (exec.c g_photo_until,
+// as for its one-shot bakes): a few frames of the loading screen take longer instead.
+extern "C" uint64_t renderer_present_count(void);
+extern "C" volatile uint64_t g_photo_until;   // (exec.c: _Atomic there; an aligned 64-bit store here)
+static void photo_window(u64 frames, const char *why) {
+    u64 until = renderer_present_count() + frames;
+    if (until > g_photo_until) g_photo_until = until;
+    static int n;
+    if (n++ < 24) { printf("[photo] %s: draws build their programs first until frame %llu\n", why, (unsigned long long)until); fflush(stdout); }
+}
+HOOK(308ed40) { photo_window(30, "trainer photo started"); o_308ed40(c); }       // RolePhotoRenderCtrl.ProcessRolePhotoRender
+HOOK(308fbc0) { photo_window(4, "trainer photo camera"); o_308fbc0(c); }        // RolePhotoRenderCtrl.RenderPipeline_endCameraRendering
+HOOK(308f770) { photo_window(2, "trainer photo read back"); o_308f770(c); }     // RolePhotoRenderCtrl.ReadBackToTexture
