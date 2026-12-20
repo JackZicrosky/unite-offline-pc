@@ -14,6 +14,7 @@ Z=zipfile.ZipFile(_P.R+'probe/x/Data/StreamingAssets/Main/6e839316.zip')
 if __name__=='__main__':
     import re
     names=set(re.findall(r'databin_[\w.]+',open(_P.R+'server/src/tools/convert_databins.py').read()))|set(re.findall(r'databin_[\w.]+',open(_P.R+'v1.17.2/img/lits.txt',encoding='utf8').read()))
+    names|={'databin_BattlePassActivityOption','databin_BattlePassActivityReward'}   # event passes: named only in the game's code
     have={x.filename for x in Z.infolist()}; os.makedirs(sys.argv[1],exist_ok=True); ok=0;bad=[]
     for n in sorted(names):
         f=f'{nh(n.encode())}.bytes'

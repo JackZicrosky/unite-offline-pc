@@ -49,6 +49,8 @@ Then start `Pokémon Unite.exe`. The first start makes a trainer; your save is i
 - **Friends:** [docs/LAN.md](docs/LAN.md). **Bots:** [docs/AI.md](docs/AI.md).
 - **App icon:** put `.ico` files into a folder `icons`, choose one in F10 > Game. The game's official icons are not included here.
 - **Event days:** `events.txt` lists dates for F10 > Events; add your own.
+- **Event passes** (such as the Holiday Event Pass, 2024-12-12 to 12-31): points come from the pass's Challenge Missions or
+  the Exchange button (20 Aeos gems per 100), the premium track costs the game's gem price, and every tier can be claimed.
 - **Settings files:** F10 > Game > Settings files exports every setting to `Settings backups\settings-<date>.ini` (your
   network password stays out) and imports one back, also on another PC.
 - **Match style:** F10 > Bots > Match style. Casual: bots may be a rank above or below their team's and the game's own

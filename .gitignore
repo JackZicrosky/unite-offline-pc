@@ -40,3 +40,9 @@ __pycache__/
 !/server/src/src/SpiritUnite.Core/Game/Role/
 /server/src/src/SpiritUnite.Core/Game/Role/*
 !/server/src/src/SpiritUnite.Core/Game/Role/FullUnlock.cs
+!/server/src/src/SpiritUnite.Core/Databin/
+/server/src/src/SpiritUnite.Core/Databin/*
+!/server/src/src/SpiritUnite.Core/Databin/Rows/
+/server/src/src/SpiritUnite.Core/Databin/Rows/*
+!/server/src/src/SpiritUnite.Core/Databin/Rows/pbBattlePassActivityOption.cs
+!/server/src/src/SpiritUnite.Core/Databin/Rows/pbBattlePassActivityReward.cs

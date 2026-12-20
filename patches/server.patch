@@ -681,6 +681,24 @@ diff --git a/src/SpiritUnite.Core/Database/Repositories/RoleRepository.cs b/src/
      internal static async Task<int?> AddRoleTotalExpAsync(DataConnection database, ulong gameUlongUID, int chgExp)
      {
          ArgumentOutOfRangeException.ThrowIfNegative(chgExp);
+diff --git a/src/SpiritUnite.Core/Database/Repositories/TenGamesRepository.cs b/src/SpiritUnite.Core/Database/Repositories/TenGamesRepository.cs
+--- a/src/SpiritUnite.Core/Database/Repositories/TenGamesRepository.cs
++++ b/src/SpiritUnite.Core/Database/Repositories/TenGamesRepository.cs
+@@ -424,6 +424,14 @@ public sealed class TenGamesRepository(DataOptions options)
+         return await GuildRepository.ApplyRoleRewardAsync(database, transaction, gameUlongUID, buyTime, cost);
+     }
+ 
++    /// <summary>A plain wallet change (an event pass's bought points), in one transaction.</summary>
++    public async Task<GuildRewardCommit> CommitCoinChangeAsync(ulong gameUlongUID, long changeTime, GuildRewardGrant change)
++    {
++        await using var database = new DataConnection(options);
++        await using var transaction = await database.BeginTransactionAsync();
++        return await GuildRepository.ApplyRoleRewardAsync(database, transaction, gameUlongUID, changeTime, change);
++    }
++
+     private static Task<int> DeleteInvitesOfRoleAsync(DataConnection database, ulong gameUlongUID) =>
+         database.GetTable<TenGamesTeamInvite>().Where(invite => invite.GameUlongUID == gameUlongUID).DeleteAsync();
+ 
 diff --git a/src/SpiritUnite.Core/Databin/GameData.cs b/src/SpiritUnite.Core/Databin/GameData.cs
 --- a/src/SpiritUnite.Core/Databin/GameData.cs
 +++ b/src/SpiritUnite.Core/Databin/GameData.cs
@@ -703,27 +721,284 @@ diff --git a/src/SpiritUnite.Core/Databin/GameData.cs b/src/SpiritUnite.Core/Dat
          SystemUnlock = LoadMessages<pbSystemUnlock>(row => pbSystemUnlock.Key(row.ID, row.SchemeId));
          HangupScheme = LoadMessages<pbHangupScheme>(row => pbHangupScheme.Key(row.HangupSchemeID, row.KeyID));
          BadgeBase = LoadMessages<pbBadge_Base>(row => row.BadgeId);
+@@ -153,6 +165,8 @@ public sealed class GameData
+         TenGames = LoadRecords<pbTenGames>(row => row.GamesId);
+         TenGamesRankReward = LoadRecords<pbTenGamesRankReward>(row => pbTenGamesRankReward.Key(row.GamesId, row.GearID));
+         TenGamesBPActivityOption = LoadRecords<pbTenGamesBPActivityOption>(row => row.ActivityID);
++        BattlePassActivityOption = LoadRecords<pbBattlePassActivityOption>(row => row.ActivityID);
++        BattlePassActivityReward = LoadRecords<pbBattlePassActivityReward>(row => pbBattlePassActivityReward.Key(row.ActivityID, row.Seq));
+         TenGamesBPActivityReward = LoadRecords<pbTenGamesBPActivityReward>(row => pbTenGamesBPActivityReward.Key(row.ActivityID, row.Seq));
+         PredictionTime = LoadRecords<pbPredictionTime>(row => row.PredictionStatge);
+         IntimacySetting = LoadRecords<pbIntimacySetting>(row => row.ID);
+@@ -293,6 +307,8 @@ public sealed class GameData
+     public DatabinTable<pbTenGames> TenGames { get; }
+     public DatabinTable<pbTenGamesRankReward> TenGamesRankReward { get; }
+     public DatabinTable<pbTenGamesBPActivityOption> TenGamesBPActivityOption { get; }
++    public DatabinTable<pbBattlePassActivityOption> BattlePassActivityOption { get; }
++    public DatabinTable<pbBattlePassActivityReward> BattlePassActivityReward { get; }
+     public DatabinTable<pbTenGamesBPActivityReward> TenGamesBPActivityReward { get; }
+     public DatabinTable<pbPredictionTime> PredictionTime { get; }
+     public DatabinTable<pbGuildActivity_Task> GuildActivityTask { get; }
 diff --git a/src/SpiritUnite.Core/Game/BattlePass/BattlePassActivities.cs b/src/SpiritUnite.Core/Game/BattlePass/BattlePassActivities.cs
 --- a/src/SpiritUnite.Core/Game/BattlePass/BattlePassActivities.cs
 +++ b/src/SpiritUnite.Core/Game/BattlePass/BattlePassActivities.cs
-@@ -24,6 +24,17 @@ public sealed class BattlePassActivities(
-         return result;
-     }
+@@ -1,27 +1,183 @@
+ using Microsoft.Extensions.Logging;
++using SpiritUnite.Database.Models;
++using SpiritUnite.Database.Repositories;
++using SpiritUnite.Databin;
+ using SpiritUnite.Game.Activity;
++using SpiritUnite.Game.Bag;
++using SpiritUnite.Game.Guild;
++using SpiritUnite.Game.Role;
++using SpiritUnite.Game.Wallet;
+ using SpiritUnite.Packets.Messages;
  
-+    /// <summary>The status of an open event pass is shown as a fresh one; a closed one stays refused.</summary>
-+    public PB_ENUM_RES_ERROR_CODE AnswerStatus(ulong uid, int activityID)
-+    {
-+        var open = schedule.FindActive(clock.GetUtcNow()).Any(activity =>
-+            activity.Row.ActivityID == activityID
-+            && activity.Row.ActivityType == (int)PB_ENUM_RES_ACTIVITY_TYPE.PbResActivityTypeBattlePass);
-+        logger.LogInformation("Event battle pass status for activity {ActivityID} from uid {Uid}: {State}",
-+            activityID, uid, open ? "a fresh pass" : "not open");
-+        return open ? PB_ENUM_RES_ERROR_CODE.PbErrCommonSucc : PB_ENUM_RES_ERROR_CODE.PbErrActivityNotExit;
+ namespace SpiritUnite.Game.BattlePass;
+ 
++public sealed record EventPassOutcome(PB_ENUM_RES_ERROR_CODE Result, pbCOMDT_BATTLE_PASS_ACTIVITY_INFO Info, ActivityRewardGroup? Rewards = null);
++
++/// <summary>
++/// Event battle passes (activity type 135, such as the Holiday Event Pass): points are a special coin
++/// (the activity's SpecialResID) that the paired mission activity (type 136) pays out; each tier of
++/// <see cref="pbBattlePassActivityReward"/> unlocks at its ScoreNum, with a free drop and a premium drop.
++/// The premium unlock and the claimed tiers are kept in the ten games pass tables, keyed by activity.
++/// </summary>
+ public sealed class BattlePassActivities(
+     ActivitySchedule schedule,
+     BattlePassSeasons seasons,
++    GameData gameData,
++    BagManager bag,
++    WalletManager wallets,
++    TenGamesRepository passes,
+     TimeProvider clock,
+     ILogger<BattlePassActivities> logger)
+ {
+-    public PB_ENUM_RES_ERROR_CODE RefuseActivityRequest(ulong uid, string action, int activityID)
++    public const int FreeReward = 0;
++    public const int MiddleReward = 1;
++    public const int AllRewards = 2;
++
++    private const int NoTier = 0;
++    private const int NotBought = 0;
++    private const int RewardLocked = 0;
++    private const int RewardReceived = 1;
++    private const int RewardReceivable = 2;
++    private const int CertCoinID = CoinID.Coupons;
++    private const int DefaultScoreResID = (int)PB_ENUM_ENM_RESOURCES_ID.PbEnmResourcesIdBattlePassActivityScore;
++
++    public async Task<EventPassOutcome> StatusAsync(ulong uid, int activityID)
+     {
+-        var open = schedule.FindActive(clock.GetUtcNow()).Any(activity =>
+-            activity.Row.ActivityID == activityID
+-            && activity.Row.ActivityType == (int)PB_ENUM_RES_ACTIVITY_TYPE.PbResActivityTypeBattlePass);
+-        var result = open
+-            ? PB_ENUM_RES_ERROR_CODE.PbErrBattlePassActivityGetRewardFail
+-            : PB_ENUM_RES_ERROR_CODE.PbErrActivityNotExit;
+-        logger.LogInformation(
+-            "Event battle pass {Action} for activity {ActivityID} from uid {Uid} answered {Result}: the activity is {State}",
+-            action, activityID, uid, result, open ? "open but event battle passes are not built" : "not open");
+-        return result;
++        if (FindOpen(activityID) is not { } activity)
++        {
++            logger.LogInformation("Event pass status for activity {ActivityID} from uid {Uid}: not open", activityID, uid);
++            return Closed();
++        }
++
++        var state = await LoadStateAsync(uid, activity);
++        logger.LogInformation("Event pass {ActivityID} of uid {Uid}: {Score} points, premium {Premium}, {Ready} tiers to claim",
++            activityID, uid, state.Score, state.Bought, state.Tiers.Count(tier => tier.Free == RewardReceivable || tier.Middle == RewardReceivable));
++        return new EventPassOutcome(PB_ENUM_RES_ERROR_CODE.PbErrCommonSucc, state.Info);
 +    }
 +
++    public async Task<EventPassOutcome> BuyCertAsync(LMNRoleInfo role, int activityID, int certType)
++    {
++        var uid = role.GameUlongUID;
++        if (FindOpen(activityID) is not { } activity || gameData.BattlePassActivityOption.Find(activityID) is not { } option)
++        {
++            return Closed();
++        }
++
++        var cost = GuildRewardGrant.Empty with
++        {
++            Change = new BagChange { CoinCosts = new Dictionary<int, long> { [CertCoinID] = option.MiddleCertCoupons } },
++        };
++        var commit = await passes.CommitBPBuyAsync(uid, activityID, clock.GetUtcNow().ToUnixTimeSeconds(), cost);
++        if (commit.Wallet is null)
++        {
++            logger.LogInformation("Uid {Uid} could not unlock the premium track of event pass {ActivityID}: {Result}", uid, activityID, commit.Result);
++            return new EventPassOutcome(commit.Result, (await LoadStateAsync(uid, activity)).Info);
++        }
++
++        logger.LogInformation("Uid {Uid} unlocked the premium track (cert {CertType}) of event pass {ActivityID} for {Price} gems",
++            uid, certType, activityID, option.MiddleCertCoupons);
++        return new EventPassOutcome(
++            PB_ENUM_RES_ERROR_CODE.PbErrCommonSucc,
++            (await LoadStateAsync(uid, activity)).Info,
++            new ActivityRewardGroup(commit.Wallet, [.. cost.Change.CoinCosts.Keys], commit.SpecialCoinsBefore, commit.ChangedItems, [], []));
++    }
++
++    public async Task<EventPassOutcome> BuyScoreAsync(LMNRoleInfo role, int activityID, int units)
++    {
++        var uid = role.GameUlongUID;
++        if (FindOpen(activityID) is not { } activity || gameData.BattlePassActivityOption.Find(activityID) is not { } option)
++        {
++            return Closed();
++        }
++
++        var state = await LoadStateAsync(uid, activity);
++        if (units <= 0 || option.BuyScoreUnit <= 0 || state.Score >= state.MaxScore)
++        {
++            logger.LogInformation("Uid {Uid} could not buy {Units} point units of event pass {ActivityID}: {Score}/{Max} points",
++                uid, units, activityID, state.Score, state.MaxScore);
++            return new EventPassOutcome(PB_ENUM_RES_ERROR_CODE.PbErrCommonFailed, state.Info);
++        }
++
++        var scoreResID = ScoreResID(activity);
++        var change = GuildRewardGrant.Empty with
++        {
++            Change = new BagChange
++            {
++                CoinCosts = new Dictionary<int, long> { [CertCoinID] = (long)units * option.ScoreUintCoupons },
++                CoinGrants = new Dictionary<int, long> { [scoreResID] = (long)units * option.BuyScoreUnit },
++            },
++        };
++        var commit = await passes.CommitCoinChangeAsync(uid, clock.GetUtcNow().ToUnixTimeSeconds(), change);
++        if (commit.Wallet is null)
++        {
++            logger.LogInformation("Uid {Uid} could not buy points of event pass {ActivityID}: {Result}", uid, activityID, commit.Result);
++            return new EventPassOutcome(commit.Result, state.Info);
++        }
++
++        logger.LogInformation("Uid {Uid} bought {Points} points of event pass {ActivityID} for {Price} gems",
++            uid, units * option.BuyScoreUnit, activityID, units * option.ScoreUintCoupons);
++        return new EventPassOutcome(
++            PB_ENUM_RES_ERROR_CODE.PbErrCommonSucc,
++            (await LoadStateAsync(uid, activity)).Info,
++            new ActivityRewardGroup(commit.Wallet, [.. change.Change.CoinCosts.Keys, .. change.Change.CoinGrants.Keys], commit.SpecialCoinsBefore, commit.ChangedItems, [], []));
++    }
++
++    /// <summary>Claims one tier's free or premium drop, or (type 2, or tier 0) every drop that is ready.</summary>
++    public async Task<EventPassOutcome> GetRewardAsync(LMNRoleInfo role, int activityID, int rewardSeq, int receiveRewardType)
++    {
++        var uid = role.GameUlongUID;
++        if (FindOpen(activityID) is not { } activity)
++        {
++            return Closed();
++        }
++
++        var state = await LoadStateAsync(uid, activity);
++        var everything = rewardSeq == NoTier || receiveRewardType == AllRewards;
++        var wanted = state.Tiers
++            .Where(tier => everything || tier.Row.Seq == rewardSeq)
++            .SelectMany(tier => new[] { (tier.Row, Type: FreeReward, Status: tier.Free), (tier.Row, Type: MiddleReward, Status: tier.Middle) })
++            .Where(reward => reward.Status == RewardReceivable)
++            .Where(reward => everything || receiveRewardType is not (FreeReward or MiddleReward) || reward.Type == receiveRewardType)
++            .Select(reward => (reward.Row, reward.Type))
++            .ToArray();
++        if (wanted.Length == 0)
++        {
++            logger.LogInformation("Uid {Uid} asked for tier {RewardSeq} (type {Type}) of event pass {ActivityID}: nothing ready",
++                uid, rewardSeq, receiveRewardType, activityID);
++            return new EventPassOutcome(PB_ENUM_RES_ERROR_CODE.PbErrBattlePassActivityRewardScoreNotEnough, state.Info);
++        }
++
++        var drops = wanted
++            .SelectMany(reward => schedule.FindDrops(reward.Type == FreeReward ? reward.Row.FreeDropID : reward.Row.MiddleDropID))
++            .ToArray();
++        var rewardTime = clock.GetUtcNow().ToUnixTimeSeconds();
++        if (drops.Length == 0 || GuildRewardGrant.Plan(gameData, bag, role, drops, rewardTime) is not { } grant)
++        {
++            logger.LogWarning("Event pass {ActivityID} tier {RewardSeq} has a drop with no grant path", activityID, rewardSeq);
++            return new EventPassOutcome(PB_ENUM_RES_ERROR_CODE.PbErrCommonFailed, state.Info);
++        }
++
++        var commit = await passes.CommitBPRewardAsync(
++            uid,
++            rewardTime,
++            [.. wanted.Select(reward => new RoleTenGamesBPReward
++            {
++                GameUlongUID = uid,
++                ActivityID = activityID,
++                RewardSeq = reward.Row.Seq,
++                ReceiveRewardType = reward.Type,
++                RewardTime = rewardTime,
++            })],
++            grant);
++        if (commit.Wallet is null)
++        {
++            return new EventPassOutcome(commit.Result, state.Info);
++        }
++
++        GuildActivityManager.GrantItemsInMemory(role, grant);
++        logger.LogInformation("Uid {Uid} claimed {Count} event pass {ActivityID} rewards (tier {RewardSeq}, type {Type})",
++            uid, wanted.Length, activityID, rewardSeq, receiveRewardType);
++        return new EventPassOutcome(PB_ENUM_RES_ERROR_CODE.PbErrCommonSucc, (await LoadStateAsync(uid, activity)).Info, GuildRewardClaim.Granted(grant, commit).Rewards);
+     }
+ 
      public PB_ENUM_RES_ERROR_CODE RefuseFriendGift(ulong uid, string action)
-     {
-         var current = seasons.FindCurrentSeason(clock.GetUtcNow());
+@@ -35,4 +191,61 @@ public sealed class BattlePassActivities(
+             action, uid, result, current.Season.SeasonID, current.SeasonState);
+         return result;
+     }
++
++    private ScheduledActivity? FindOpen(int activityID) =>
++        schedule.FindActive(clock.GetUtcNow()).FirstOrDefault(activity =>
++            activity.Row.ActivityID == activityID
++            && activity.Row.ActivityType == (int)PB_ENUM_RES_ACTIVITY_TYPE.PbResActivityTypeBattlePass);
++
++    private static int ScoreResID(ScheduledActivity activity) =>
++        activity.Row.SpecialResID != 0 ? activity.Row.SpecialResID : DefaultScoreResID;
++
++    private static EventPassOutcome Closed() => new(
++        PB_ENUM_RES_ERROR_CODE.PbErrActivityNotExit,
++        new pbCOMDT_BATTLE_PASS_ACTIVITY_INFO { RewardInfo = new pbCOMDT_BATTLE_PASS_ACTIVITY_REWARD_LIST() });
++
++    private async Task<EventPassState> LoadStateAsync(ulong uid, ScheduledActivity activity)
++    {
++        var activityID = activity.Row.ActivityID;
++        var score = (await wallets.LoadAsync(uid)).GetCoinVal(ScoreResID(activity));
++        var bought = ((await passes.FindBPAsync(uid, activityID))?.IsBuySenierReward ?? NotBought) != NotBought;
++        var received = (await passes.GetBPRewardsAsync(uid, activityID))
++            .Select(reward => (reward.RewardSeq, reward.ReceiveRewardType))
++            .ToHashSet();
++        var tiers = gameData.BattlePassActivityReward.Rows
++            .Where(row => row.ActivityID == activityID)
++            .OrderBy(row => row.Seq)
++            .Select(row => new EventPassTier(
++                row,
++                StatusOf(received.Contains((row.Seq, FreeReward)), score >= row.ScoreNum),
++                StatusOf(received.Contains((row.Seq, MiddleReward)), bought && score >= row.ScoreNum)))
++            .ToArray();
++        var info = new pbCOMDT_BATTLE_PASS_ACTIVITY_INFO
++        {
++            CertType = bought
++                ? (int)PB_ENUM_ENM_BATTLE_PASS_ACTIVITY_CERT_TYPE.PbEnmBattlePassActivityCertTypeMiddle
++                : (int)PB_ENUM_ENM_BATTLE_PASS_ACTIVITY_CERT_TYPE.PbEnmBattlePassActivityCertTypeUndefined,
++            ScoreNum = (int)Math.Min(score, int.MaxValue),
++            RewardInfo = new pbCOMDT_BATTLE_PASS_ACTIVITY_REWARD_LIST
++            {
++                RewardList =
++                {
++                    tiers.Select(tier => new pbCOMDT_BATTLE_PASS_ACTIVITY_REWARD_INFO
++                    {
++                        RewardSeq = tier.Row.Seq,
++                        FreeRewardStatus = tier.Free,
++                        MiddleRewardStatus = tier.Middle,
++                    }),
++                },
++            },
++        };
++        return new EventPassState(info, tiers, score, bought, tiers.Length == 0 ? 0 : tiers.Max(tier => tier.Row.ScoreNum));
++    }
++
++    private static int StatusOf(bool received, bool reached) =>
++        received ? RewardReceived : reached ? RewardReceivable : RewardLocked;
++
++    private sealed record EventPassTier(pbBattlePassActivityReward Row, int Free, int Middle);
++
++    private sealed record EventPassState(pbCOMDT_BATTLE_PASS_ACTIVITY_INFO Info, IReadOnlyList<EventPassTier> Tiers, long Score, bool Bought, int MaxScore);
+ }
 diff --git a/src/SpiritUnite.Core/Game/Energy/EnergyCenter.cs b/src/SpiritUnite.Core/Game/Energy/EnergyCenter.cs
 --- a/src/SpiritUnite.Core/Game/Energy/EnergyCenter.cs
 +++ b/src/SpiritUnite.Core/Game/Energy/EnergyCenter.cs
@@ -1094,17 +1369,116 @@ diff --git a/src/SpiritUnite.Core/Network/Lwip/LwipFlow.cs b/src/SpiritUnite.Cor
 diff --git a/src/SpiritUnite.Core/Packets/Handlers/BattlePass/BattlePassActivityHandlers.cs b/src/SpiritUnite.Core/Packets/Handlers/BattlePass/BattlePassActivityHandlers.cs
 --- a/src/SpiritUnite.Core/Packets/Handlers/BattlePass/BattlePassActivityHandlers.cs
 +++ b/src/SpiritUnite.Core/Packets/Handlers/BattlePass/BattlePassActivityHandlers.cs
-@@ -13,7 +13,9 @@ public sealed class BattlePassActivityHandlers(RoleInfoStore roles, BattlePassAc
+@@ -1,57 +1,82 @@
++using SpiritUnite.Game.Activity;
+ using SpiritUnite.Game.BattlePass;
+ using SpiritUnite.Game.Role;
+ using SpiritUnite.Packets.Messages;
+ 
+ namespace SpiritUnite.Packets.Handlers.BattlePass;
+ 
+-public sealed class BattlePassActivityHandlers(RoleInfoStore roles, BattlePassActivities activities)
++public sealed class BattlePassActivityHandlers(RoleInfoStore roles, BattlePassActivities activities, ActivityRewardNotices rewardNotices)
+ {
+     [PacketHandler(eNetEventServerType.LobbyServer, PB_ENUM_CS_MSGID_DEF.PbCsidBattlePassActivityStatusReq)]
+-    public GamePacket[] OnBattlePassActivityStatusReq(GamePacket request)
++    public async Task<GamePacket[]> OnBattlePassActivityStatusReq(GamePacket request)
+     {
+         var query = pbCSBattlePassActivityStatusReq.Parser.ParseFrom(request.PkgData);
          roles.Require(request.Uid);
++        var outcome = await activities.StatusAsync(request.Uid, query.ActivityID);
          return [request.Reply(PB_ENUM_CS_MSGID_DEF.PbScidBattlePassActivityStatusRsp, new pbSCBattlePassActivityStatusRsp
          {
 -            ResultInfo = Refuse(request, "status", query.ActivityID),
-+            // a fresh pass (no score, nothing claimed): an error here pops "already claimed" over the whole Events page
-+            ResultInfo = new pbResultInfo { ResultId = (int)activities.AnswerStatus(request.Uid, query.ActivityID) },
-+            BattlePassActivityInfo = new pbCOMDT_BATTLE_PASS_ACTIVITY_INFO { RewardInfo = new pbCOMDT_BATTLE_PASS_ACTIVITY_REWARD_LIST() },
++            ResultInfo = Result(outcome),
++            BattlePassActivityInfo = outcome.Info,
              ActivityID = query.ActivityID,
          })];
      }
+ 
+     [PacketHandler(eNetEventServerType.LobbyServer, PB_ENUM_CS_MSGID_DEF.PbCsidBattlePassActivityBuyCertReq)]
+-    public GamePacket[] OnBattlePassActivityBuyCertReq(GamePacket request)
++    public async Task<GamePacket[]> OnBattlePassActivityBuyCertReq(GamePacket request)
+     {
+         var purchase = pbCSBattlePassActivityBuyCertReq.Parser.ParseFrom(request.PkgData);
+-        roles.Require(request.Uid);
+-        return [request.Reply(PB_ENUM_CS_MSGID_DEF.PbScidBattlePassActivityBuyCertRsp, new pbSCBattlePassActivityBuyCertRsp
++        var role = roles.Require(request.Uid);
++        var outcome = await activities.BuyCertAsync(role, purchase.ActivityID, purchase.CertType);
++        return [.. await NoticesAsync(role, request, outcome), request.Reply(PB_ENUM_CS_MSGID_DEF.PbScidBattlePassActivityBuyCertRsp, new pbSCBattlePassActivityBuyCertRsp
+         {
+-            ResultInfo = Refuse(request, "certificate purchase", purchase.ActivityID),
++            ResultInfo = Result(outcome),
++            BattlePassActivityInfo = outcome.Info,
+             ActivityID = purchase.ActivityID,
+         })];
+     }
+ 
+     [PacketHandler(eNetEventServerType.LobbyServer, PB_ENUM_CS_MSGID_DEF.PbCsidBattlePassActivityBuyScoreReq)]
+-    public GamePacket[] OnBattlePassActivityBuyScoreReq(GamePacket request)
++    public async Task<GamePacket[]> OnBattlePassActivityBuyScoreReq(GamePacket request)
+     {
+         var purchase = pbCSBattlePassActivityBuyScoreReq.Parser.ParseFrom(request.PkgData);
+-        roles.Require(request.Uid);
+-        return [request.Reply(PB_ENUM_CS_MSGID_DEF.PbScidBattlePassActivityBuyScoreRsp, new pbSCBattlePassActivityBuyScoreRsp
++        var role = roles.Require(request.Uid);
++        var outcome = await activities.BuyScoreAsync(role, purchase.ActivityID, purchase.ScoreUnitCnt);
++        return [.. await NoticesAsync(role, request, outcome), request.Reply(PB_ENUM_CS_MSGID_DEF.PbScidBattlePassActivityBuyScoreRsp, new pbSCBattlePassActivityBuyScoreRsp
+         {
+-            ResultInfo = Refuse(request, "score purchase", purchase.ActivityID),
++            ResultInfo = Result(outcome),
++            BattlePassActivityInfo = outcome.Info,
+             ActivityID = purchase.ActivityID,
+         })];
+     }
+ 
+     [PacketHandler(eNetEventServerType.LobbyServer, PB_ENUM_CS_MSGID_DEF.PbCsidBattlePassActivityGetRewardReq)]
+-    public GamePacket[] OnBattlePassActivityGetRewardReq(GamePacket request)
++    public async Task<GamePacket[]> OnBattlePassActivityGetRewardReq(GamePacket request)
+     {
+         var claim = pbCSBattlePassActivityGetRewardReq.Parser.ParseFrom(request.PkgData);
+-        roles.Require(request.Uid);
+-        return [request.Reply(PB_ENUM_CS_MSGID_DEF.PbScidBattlePassActivityGetRewardRsp, new pbSCBattlePassActivityGetRewardRsp
++        var role = roles.Require(request.Uid);
++        var outcome = await activities.GetRewardAsync(role, claim.ActivityID, claim.RewardSeq, claim.ReceiveRewardType);
++        var response = request.Reply(PB_ENUM_CS_MSGID_DEF.PbScidBattlePassActivityGetRewardRsp, new pbSCBattlePassActivityGetRewardRsp
+         {
+-            ResultInfo = Refuse(request, $"reward {claim.RewardSeq} claim", claim.ActivityID),
++            ResultInfo = Result(outcome),
++            BattlePassActivityInfo = outcome.Info,
+             ActivityID = claim.ActivityID,
+-        })];
++        });
++        if (outcome.Rewards is not { Awards.Count: > 0 } rewards)
++        {
++            return [.. await NoticesAsync(role, request, outcome), response];
++        }
++
++        return
++        [
++            .. await NoticesAsync(role, request, outcome),
++            request.Reply(PB_ENUM_CS_MSGID_DEF.PbScidResourcesAwardNotify, new pbSCResourcesAwardNotify
++            {
++                ResultInfo = new pbResultInfo(),
++                AwardReason = (int)PB_ENUM_ENM_RESOURCE_CHG_REASON.PbEnmResourceChgReasonBattlePassActivityReward,
++                ResourcesList = { rewards.Awards },
++            }),
++            response,
++        ];
+     }
+ 
+     [PacketHandler(eNetEventServerType.LobbyServer, PB_ENUM_CS_MSGID_DEF.PbCsidFriendGiftBpListReq)]
+@@ -78,6 +103,8 @@ public sealed class BattlePassActivityHandlers(RoleInfoStore roles, BattlePassAc
+         })];
+     }
+ 
+-    private pbResultInfo Refuse(GamePacket request, string action, int activityID) =>
+-        new() { ResultId = (int)activities.RefuseActivityRequest(request.Uid, action, activityID) };
++    private async Task<IEnumerable<GamePacket>> NoticesAsync(LMNRoleInfo role, GamePacket request, EventPassOutcome outcome) =>
++        (await rewardNotices.BuildAsync(role, outcome.Rewards)).Select(packet => packet with { Uid = request.Uid, ClientSeq = request.ClientSeq });
++
++    private static pbResultInfo Result(EventPassOutcome outcome) => new() { ResultId = (int)outcome.Result };
+ }
 diff --git a/src/SpiritUnite.Core/Protobuf/pb_protocol.proto b/src/SpiritUnite.Core/Protobuf/pb_protocol.proto
 --- a/src/SpiritUnite.Core/Protobuf/pb_protocol.proto
 +++ b/src/SpiritUnite.Core/Protobuf/pb_protocol.proto

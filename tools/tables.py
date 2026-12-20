@@ -13,6 +13,7 @@ def remap(msg,f):
         r[g[0]]=c.Field(x.name,x.type if g[1][1] not in('int32','int64','string','uint32','uint64') else g[1][1] if (g[1][1]=='string')!=(x.type=='string') else x.type,x.repeated or g[1][2])
     if lost: print('  ',msg,'has no',lost)
     return r
+c.SERVER_FIELD_SUBSETS['pbActivity_Base'][-1]=c.Field('SpecialResID','int32')   # the coin an event pass counts its points in (matched by name below)
 for d in(c.LUA_ONLY_FIELDS,c.SERVER_FIELD_SUBSETS,c.NESTED_MESSAGE_FIELDS):
     for m in d: n=remap(m,d[m]); d[m].clear(); d[m].update(n)
 def fill(old,rows):      # fields the server insists on
@@ -44,4 +45,7 @@ for msg in dict.fromkeys(t.message for t in c.TABLES.values()):
         ok={k for r in old for k in r}; nk={k for r in rows for k in r}
         if ok-nk: print(msg,len(rows),'rows (was',len(old),') missing fields:',sorted(ok-nk))
     except (c.ConversionError,struct.error) as e: print('FAILED',msg,n,e)
+for n,msg in(('databin_BattlePassActivityOption','pbBattlePassActivityOption'),('databin_BattlePassActivityReward','pbBattlePassActivityReward')):   # tables 1.26's server never read
+    f={k:c.Field(*v) for k,v in M[msg].items()}; rows=[c.convert_row(b,f,True) for _,b in c.read_rows((I/f'{n}.bin').read_bytes())]
+    c.write_rows(S/c.DEFAULT_OUTPUT/f'{msg}.json',rows); done+=1; print(msg,len(rows),'rows')
 print(done,'converted',kept,'kept from 1.26')
