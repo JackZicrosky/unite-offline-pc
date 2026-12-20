@@ -703,6 +703,27 @@ diff --git a/src/SpiritUnite.Core/Databin/GameData.cs b/src/SpiritUnite.Core/Dat
          SystemUnlock = LoadMessages<pbSystemUnlock>(row => pbSystemUnlock.Key(row.ID, row.SchemeId));
          HangupScheme = LoadMessages<pbHangupScheme>(row => pbHangupScheme.Key(row.HangupSchemeID, row.KeyID));
          BadgeBase = LoadMessages<pbBadge_Base>(row => row.BadgeId);
+diff --git a/src/SpiritUnite.Core/Game/BattlePass/BattlePassActivities.cs b/src/SpiritUnite.Core/Game/BattlePass/BattlePassActivities.cs
+--- a/src/SpiritUnite.Core/Game/BattlePass/BattlePassActivities.cs
++++ b/src/SpiritUnite.Core/Game/BattlePass/BattlePassActivities.cs
+@@ -24,6 +24,17 @@ public sealed class BattlePassActivities(
+         return result;
+     }
+ 
++    /// <summary>The status of an open event pass is shown as a fresh one; a closed one stays refused.</summary>
++    public PB_ENUM_RES_ERROR_CODE AnswerStatus(ulong uid, int activityID)
++    {
++        var open = schedule.FindActive(clock.GetUtcNow()).Any(activity =>
++            activity.Row.ActivityID == activityID
++            && activity.Row.ActivityType == (int)PB_ENUM_RES_ACTIVITY_TYPE.PbResActivityTypeBattlePass);
++        logger.LogInformation("Event battle pass status for activity {ActivityID} from uid {Uid}: {State}",
++            activityID, uid, open ? "a fresh pass" : "not open");
++        return open ? PB_ENUM_RES_ERROR_CODE.PbErrCommonSucc : PB_ENUM_RES_ERROR_CODE.PbErrActivityNotExit;
++    }
++
+     public PB_ENUM_RES_ERROR_CODE RefuseFriendGift(ulong uid, string action)
+     {
+         var current = seasons.FindCurrentSeason(clock.GetUtcNow());
 diff --git a/src/SpiritUnite.Core/Game/Energy/EnergyCenter.cs b/src/SpiritUnite.Core/Game/Energy/EnergyCenter.cs
 --- a/src/SpiritUnite.Core/Game/Energy/EnergyCenter.cs
 +++ b/src/SpiritUnite.Core/Game/Energy/EnergyCenter.cs
@@ -1070,6 +1091,20 @@ diff --git a/src/SpiritUnite.Core/Network/Lwip/LwipFlow.cs b/src/SpiritUnite.Cor
          }
          catch (ObjectDisposedException)
          {
+diff --git a/src/SpiritUnite.Core/Packets/Handlers/BattlePass/BattlePassActivityHandlers.cs b/src/SpiritUnite.Core/Packets/Handlers/BattlePass/BattlePassActivityHandlers.cs
+--- a/src/SpiritUnite.Core/Packets/Handlers/BattlePass/BattlePassActivityHandlers.cs
++++ b/src/SpiritUnite.Core/Packets/Handlers/BattlePass/BattlePassActivityHandlers.cs
+@@ -13,7 +13,9 @@ public sealed class BattlePassActivityHandlers(RoleInfoStore roles, BattlePassAc
+         roles.Require(request.Uid);
+         return [request.Reply(PB_ENUM_CS_MSGID_DEF.PbScidBattlePassActivityStatusRsp, new pbSCBattlePassActivityStatusRsp
+         {
+-            ResultInfo = Refuse(request, "status", query.ActivityID),
++            // a fresh pass (no score, nothing claimed): an error here pops "already claimed" over the whole Events page
++            ResultInfo = new pbResultInfo { ResultId = (int)activities.AnswerStatus(request.Uid, query.ActivityID) },
++            BattlePassActivityInfo = new pbCOMDT_BATTLE_PASS_ACTIVITY_INFO { RewardInfo = new pbCOMDT_BATTLE_PASS_ACTIVITY_REWARD_LIST() },
+             ActivityID = query.ActivityID,
+         })];
+     }
 diff --git a/src/SpiritUnite.Core/Protobuf/pb_protocol.proto b/src/SpiritUnite.Core/Protobuf/pb_protocol.proto
 --- a/src/SpiritUnite.Core/Protobuf/pb_protocol.proto
 +++ b/src/SpiritUnite.Core/Protobuf/pb_protocol.proto
