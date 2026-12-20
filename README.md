@@ -90,9 +90,22 @@ sharper copies in their place:
    tool's own transparency output is unreliable. Grey effect masks are skipped.
 4. Start the game. **HD UI pictures** (on by default) draws them; the log lists each one as a `[texpack]` line.
 
+For painted art (title and loading pictures, skies, map ground) `tools/reupscale.py` redoes the opaque pictures with
+IllustrationJaNai V3 (free, local; the `IllustrationJaNai_V3_ONNX_fp16.7z` file of
+[MangaJaNai's releases](https://github.com/the-database/MangaJaNai/releases), run with `onnxruntime-gpu` on an NVIDIA
+card): `python tools/reupscale.py <game run folder> --min 64 --janai <4x_IllustrationJaNai_V3detail_FDAT_XL_27k_fp16.onnx>
+--keep <hash,...>` (`--keep` leaves pictures you made by hand alone). Normal maps and masks get a plain resize.
+
 A replacement is matched to the game's picture by a hash of its contents, so it only appears where those exact pixels
 would. Delete a file in `textures\replace` to get the original back, or edit it in any image editor (32-bit TGA, any
 size). Turn the setting off to compare.
+
+## Sharp text
+
+The game draws its text with the font files it ships, rasterized at the size its 1080p screen needs; at 1440p and above
+those glyphs were magnified and soft. The recompilation rasterizes every UI text at 2x that size from the same font (same
+design, accents, colours and outlines), the layout unchanged. `UNITE_TEXT_SCALE` (1 to 4) changes the factor; 1 is the
+game's own. Text baked into pictures (titles like "Unite Battle") is part of the HD UI pictures above.
 
 ## Thanks
 
