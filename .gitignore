@@ -32,6 +32,7 @@ __pycache__/
 !/server/src/src/SpiritUnite.Core/
 /server/src/src/SpiritUnite.Core/*
 !/server/src/src/SpiritUnite.Core/BotDraft.cs
+!/server/src/src/SpiritUnite.Core/BotTeamPlan.cs
 !/server/src/src/SpiritUnite.Core/LocalSettings.cs
 !/server/src/src/SpiritUnite.Core/SeasonClock.cs
 !/server/src/src/SpiritUnite.Core/Game/

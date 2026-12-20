@@ -18,6 +18,19 @@ diff --git a/src/SpiritUnite.Core/Server.cs b/src/SpiritUnite.Core/Server.cs
          builder.Services.AddSingleton<RoomManager>();
          builder.Services.AddSingleton<RoomInvites>();
          builder.Services.AddSingleton<MatchScheduler>();
+diff --git a/src/SpiritUnite.Core/Battle/BattleDesk.cs b/src/SpiritUnite.Core/Battle/BattleDesk.cs
+--- a/src/SpiritUnite.Core/Battle/BattleDesk.cs
++++ b/src/SpiritUnite.Core/Battle/BattleDesk.cs
+@@ -94,6 +94,9 @@ public sealed class BattleDesk(
+ 
+     public bool BotsPickLive => PveChallengeSelectNode is null;
+ 
++    /// <summary>Counts players' pick changes; a bot team re-plan runs only for the latest one.</summary>
++    public int PlanTicket { get; set; }
++
+     public DeskPlayer? FindPlayer(int objId) => Players.FirstOrDefault(player => player.ObjId == objId);
+ 
+     public DeskPlayer? FindHuman(ulong uid) => Players.FirstOrDefault(player => !player.IsNpc && player.Uid == uid);
 diff --git a/src/SpiritUnite.Core/Battle/DeskManager.cs b/src/SpiritUnite.Core/Battle/DeskManager.cs
 --- a/src/SpiritUnite.Core/Battle/DeskManager.cs
 +++ b/src/SpiritUnite.Core/Battle/DeskManager.cs
@@ -48,15 +61,63 @@ diff --git a/src/SpiritUnite.Core/Battle/DeskManager.cs b/src/SpiritUnite.Core/B
      private const int Percent = 100;
      private const int DraftTickMs = 250;
      private const int RankedMapSubMode = (int)PB_ENUM_RES_MATCHMAPSUBMODE.PbMatchMapSubModeRaceRank;
-@@ -512,7 +513,16 @@ public sealed class DeskManager
+@@ -404,7 +405,11 @@ public sealed class DeskManager
+                 return RoomOutcome.Refused(PB_ENUM_RES_ERROR_CODE.PbErrHadChooseHero);
+             }
+ 
+-            if (desk.IsHeroTakenInCamp(player.CampClient, heroID, player))
++            // a teammate bot that has not locked its pick hands the Pokemon over (and picks again around it)
++            var yielding = desk.Draft is null && desk.BotsPickLive
++                ? desk.Players.FirstOrDefault(other => other.IsNpc && other.CampClient == player.CampClient && !other.IsHeroLocked && other.ChosenHeroID == heroID)
++                : null;
++            if (yielding is null && desk.IsHeroTakenInCamp(player.CampClient, heroID, player))
+             {
+                 return RoomOutcome.Refused(PB_ENUM_RES_ERROR_CODE.PbErrChooseSameHeroInCamp);
+             }
+@@ -415,7 +420,16 @@ public sealed class DeskManager
+             }
+ 
+             var outcome = new RoomOutcome();
++            if (yielding is not null)
++            {
++                yielding.ChoiceHero.HeroID = NoHeroID;   // planned again right away below, so the bot shows no gap
++            }
++
+             ChooseHumanHero(desk, player, choice, clock.GetUtcNow().ToUnixTimeSeconds(), outcome);
++            if (yielding is not null)
++            {
++                PlanCampBots(desk, player.CampClient, clock.GetUtcNow().ToUnixTimeSeconds(), outcome, "bot hands its Pokemon to the player");
++            }
+             return outcome.Push(uid, PB_ENUM_CS_MSGID_DEF.PbScidChooseHeroRsp, new pbSCChooseHeroRsp
+             {
+                 ResultInfo = new pbResultInfo(),
+@@ -480,8 +494,10 @@ public sealed class DeskManager
+             }
+ 
+             player.ChoiceHero = new pbCOMDT_CHOICEHERO();
+-            return new RoomOutcome()
+-                .PushAll(desk.HumanUidsOf(player.CampClient), PB_ENUM_CS_MSGID_DEF.PbScidChoiceHeroChgNtf, BuildChoiceHeroChgNtf(player, PB_ENUM_ENM_CHOICE_HERO_CHG_REASON.PbEnmChoiceHeroCancelChooseHero))
++            var cancelled = new RoomOutcome()
++                .PushAll(desk.HumanUidsOf(player.CampClient), PB_ENUM_CS_MSGID_DEF.PbScidChoiceHeroChgNtf, BuildChoiceHeroChgNtf(player, PB_ENUM_ENM_CHOICE_HERO_CHG_REASON.PbEnmChoiceHeroCancelChooseHero));
++            ReplanAround(desk, player, clock.GetUtcNow().ToUnixTimeSeconds(), cancelled, "player cancelled");
++            return cancelled
+                 .Push(uid, PB_ENUM_CS_MSGID_DEF.PbScidCancelChooseHeroRsp, new pbSCCancelChooseHeroRsp { ResultInfo = new pbResultInfo() });
+         }
+     }
+@@ -512,7 +528,21 @@ public sealed class DeskManager
  
              player.ChoiceHero.WayTipType = wayTipType;
              player.ChoiceHero.ChgWayTipTime = (int)(clock.GetUtcNow().ToUnixTimeSeconds() + WayTipTimeLeadSeconds);
 -            return new RoomOutcome()
 +            var moved = new RoomOutcome();
++            if (desk.BotsPickLive && desk.Draft is null)
++            {
++                ReplanAround(desk, player, clock.GetUtcNow().ToUnixTimeSeconds(), moved, "player moved lane");   // bots make room and re-fit their picks
++            }
++
 +            foreach (var bot in desk.Players.Where(other => other.IsNpc && other.CampClient == player.CampClient && other.ChoiceHero.WayTipType == wayTipType).ToArray())
 +            {
-+                if (TakeFreeLane(desk, bot))   // a bot makes room for the player
++                if (TakeFreeLane(desk, bot))   // a locked bot (or a draft) still makes room for the player
 +                {
 +                    moved.PushAll(desk.HumanUidsOf(player.CampClient), PB_ENUM_CS_MSGID_DEF.PbScidChoiceHeroChgNtf, BuildBroadcastWayTipChgNtf(bot, PB_ENUM_ENM_CHOICE_HERO_CHG_REASON.PbEnmChoiceHeroChgWayTip));
 +                }
@@ -66,7 +127,112 @@ diff --git a/src/SpiritUnite.Core/Battle/DeskManager.cs b/src/SpiritUnite.Core/B
                  .PushAll(desk.HumanUidsOf(player.CampClient), PB_ENUM_CS_MSGID_DEF.PbScidChoiceHeroChgNtf, BuildBroadcastWayTipChgNtf(player, PB_ENUM_ENM_CHOICE_HERO_CHG_REASON.PbEnmChoiceHeroChgWayTip))
                  .Push(uid, PB_ENUM_CS_MSGID_DEF.PbScidChgWayTipRsp, new pbSCChgWayTipRsp
                  {
-@@ -877,6 +887,11 @@ public sealed class DeskManager
+@@ -810,6 +840,104 @@ public sealed class DeskManager
+         player.ChoiceHero = choice.Clone();
+         StampWayTipTime(player.ChoiceHero, now);
+         outcome.PushAll(desk.HumanUidsOf(player.CampClient), PB_ENUM_CS_MSGID_DEF.PbScidChoiceHeroChgNtf, BuildBroadcastWayTipChgNtf(player, PB_ENUM_ENM_CHOICE_HERO_CHG_REASON.PbEnmChoiceHeroChooseHero));
++        ReplanAround(desk, player, now, outcome, "player picked");
++    }
++
++    /// <summary>A player picked, moved or cancelled: their team's bots that have shown a pick (and not locked it) plan again around them.</summary>
++    /// <remarks>Waits until the player has settled for 0.8 s (moving the cursor through the list picks each Pokemon on the way).</remarks>
++    private void ReplanAround(BattleDesk desk, DeskPlayer player, long now, RoomOutcome outcome, string reason)
++    {
++        _ = now;
++        _ = outcome;
++        if (!desk.BotsPickLive || desk.Draft is not null)
++        {
++            return;
++        }
++
++        var camp = player.CampClient;
++        var ticket = ++desk.PlanTicket;
++        operations.Run("bot team re-plan", async token =>
++        {
++            await Task.Delay(TimeSpan.FromMilliseconds(800), clock, token);
++            var planned = new RoomOutcome();
++            lock (gate)
++            {
++                if (desk.PlanTicket != ticket || !IsPicking(desk)
++                    || !desk.Players.Any(other => other.IsNpc && other.CampClient == camp && !other.IsHeroLocked && other.ChosenHeroID != NoHeroID))
++                {
++                    return;
++                }
++
++                PlanCampBots(desk, camp, clock.GetUtcNow().ToUnixTimeSeconds(), planned, reason);
++            }
++
++            await PushAllAsync(planned);
++        });
++    }
++
++    /// <summary>
++    /// Every unlocked bot of one team gets its Pokemon and lane from one plan (BotTeamPlan): built around the team's players and
++    /// locked picks. Only bots whose pick or lane changes are announced.
++    /// </summary>
++    private void PlanCampBots(BattleDesk desk, int camp, long now, RoomOutcome outcome, string reason)
++    {
++        var team = desk.Players.Where(other => other.CampClient == camp).ToArray();
++        var bots = team.Where(other => other.IsNpc && !other.IsHeroLocked).ToArray();
++        if (bots.Length == 0)
++        {
++            return;
++        }
++
++        var members = team.Where(other => !bots.Contains(other) && other.ChosenHeroID != NoHeroID)
++            .Select(other => new BotTeamPlan.Member(other.ChosenHeroID, IsLaneWayTip(other.ChoiceHero.WayTipType) ? other.ChoiceHero.WayTipType : WayTipTypeOf(other.ChosenHeroID), !other.IsNpc)).ToArray();   // no path chosen yet: its Pokemon's usual one
++        var side = Math.Max(1, team.Length / 2);
++        var rankOf = (DeskPlayer bot) => Math.Clamp(bot.PlayerInfo.Detail?.PlayerOfNpc?.FakeLogicWorldID - LocalSettings.RankStamp ?? 2, 0, 5);
++        var enemies = desk.Players.Where(other => other.CampClient != camp).ToArray();
++        int[] known = enemies.Any(other => !other.IsNpc) ? [.. BotDraft.Favourites().SelectMany(hero => new[] { OccupationTypeOf(hero), OccupationTypeOf(hero) })] : [];
++        var plan = BotTeamPlan.Plan(
++            [.. bots.Select(bot => new BotTeamPlan.Seat(bot, bot.ChosenHeroID, bot.ChoiceHero?.WayTipType ?? 0, rankOf(bot)))],
++            members,
++            (side, Math.Max(0, team.Length - (2 * side)), side),
++            NpcHeroPool(desk),
++            heroID => pokemonByHeroID.GetValueOrDefault(heroID)?.PokemonId ?? 0,
++            OccupationTypeOf,
++            WayTipTypeOf,
++            known,
++            desk.DeskID * 31 + camp);
++        var changes = new List<string>();
++        foreach (var bot in bots)
++        {
++            if (!plan.Picks.TryGetValue(bot, out var pick))
++            {
++                continue;
++            }
++
++            if (pick.Hero != bot.ChosenHeroID)
++            {
++                bot.ChoiceHero = BuildNpcChoiceHero(pick.Hero, bot.NpcConfig, NpcHeldItemLoadoutOf(desk), showsWayTip: true, now);
++                bot.ChoiceHero.WayTipType = pick.Lane;
++                outcome.PushAll(desk.HumanUids, PB_ENUM_CS_MSGID_DEF.PbScidChoiceHeroChgNtf, BuildChoiceHeroChgNtf(bot, PB_ENUM_ENM_CHOICE_HERO_CHG_REASON.PbEnmChoiceHeroChooseHero));
++                outcome.PushAll(desk.HumanUidsOf(camp), PB_ENUM_CS_MSGID_DEF.PbScidChoiceHeroChgNtf, BuildBroadcastWayTipChgNtf(bot, PB_ENUM_ENM_CHOICE_HERO_CHG_REASON.PbEnmChoiceHeroChgWayTip));
++                changes.Add($"{bot.Uid}->{pokemonByHeroID.GetValueOrDefault(pick.Hero)?.PokemonId}@{pick.Lane}");
++            }
++            else if (pick.Lane != bot.ChoiceHero.WayTipType)
++            {
++                bot.ChoiceHero.WayTipType = pick.Lane;
++                bot.ChoiceHero.ChgWayTipTime = (int)(now + WayTipTimeLeadSeconds);
++                outcome.PushAll(desk.HumanUidsOf(camp), PB_ENUM_CS_MSGID_DEF.PbScidChoiceHeroChgNtf, BuildBroadcastWayTipChgNtf(bot, PB_ENUM_ENM_CHOICE_HERO_CHG_REASON.PbEnmChoiceHeroChgWayTip));
++                changes.Add($"{bot.Uid}@{pick.Lane}");
++            }
++        }
++
++        logger.LogInformation(
++            "Desk {DeskID} camp {Camp}: team plan ({Reason}); fixed {Fixed}; changes {Changes}; team {Team}; {Why}",
++            desk.DeskID,
++            camp,
++            reason,
++            members.Select(member => $"{pokemonByHeroID.GetValueOrDefault(member.HeroID)?.PokemonId}@{member.Lane}{(member.IsPlayer ? "*" : "")}"),
++            changes,
++            team.Select(other => $"{pokemonByHeroID.GetValueOrDefault(other.ChosenHeroID)?.PokemonId}/{OccupationTypeOf(other.ChosenHeroID)}@{other.ChoiceHero?.WayTipType}"),
++            plan.Why);
+     }
+ 
+     private static void StampWayTipTime(pbCOMDT_CHOICEHERO choice, long now)
+@@ -877,6 +1005,11 @@ public sealed class DeskManager
                  return outcome;
              }
  
@@ -78,7 +244,7 @@ diff --git a/src/SpiritUnite.Core/Battle/DeskManager.cs b/src/SpiritUnite.Core/B
              if (desk.Phase != DeskPhase.Picking || !IsPickComplete(desk))
              {
                  return outcome;
-@@ -909,7 +924,7 @@ public sealed class DeskManager
+@@ -909,7 +1042,7 @@ public sealed class DeskManager
  
          if (unfinishedCamps.Count > 0)
          {
@@ -87,7 +253,7 @@ diff --git a/src/SpiritUnite.Core/Battle/DeskManager.cs b/src/SpiritUnite.Core/B
          }
      }
  
-@@ -938,6 +953,27 @@ public sealed class DeskManager
+@@ -938,21 +1071,50 @@ public sealed class DeskManager
          try
          {
              await Task.Delay(BotChooseDelay(desk), clock, stoppingToken);
@@ -96,9 +262,16 @@ diff --git a/src/SpiritUnite.Core/Battle/DeskManager.cs b/src/SpiritUnite.Core/B
 +                bool humansPending;
 +                lock (gate)
 +                {
-+                    if (!IsPicking(desk) || npc.ChosenHeroID != NoHeroID)
++                    if (!IsPicking(desk) || npc.IsHeroLocked)
 +                    {
 +                        return;
++                    }
++
++                    if (npc.ChosenHeroID == NoHeroID)
++                    {
++                        var planned = new RoomOutcome();
++                        PlanCampBots(desk, npc.CampClient, clock.GetUtcNow().ToUnixTimeSeconds(), planned, "pick opens");
++                        operations.Run("push team plan", _ => PushAllAsync(planned));
 +                    }
 +
 +                    humansPending = desk.Humans.Any(player => player.CampClient == npc.CampClient && !player.IsHeroLocked);
@@ -115,7 +288,17 @@ diff --git a/src/SpiritUnite.Core/Battle/DeskManager.cs b/src/SpiritUnite.Core/B
              var chosen = new RoomOutcome();
              lock (gate)
              {
-@@ -950,9 +986,7 @@ public sealed class DeskManager
+-                if (!IsPicking(desk) || npc.ChosenHeroID != NoHeroID)
++                if (!IsPicking(desk) || npc.IsHeroLocked)
+                 {
+                     return;
+                 }
+ 
+-                ChooseLiveBot(desk, npc, clock.GetUtcNow().ToUnixTimeSeconds(), chosen);
++                if (npc.ChosenHeroID == NoHeroID)
++                {
++                    ChooseLiveBot(desk, npc, clock.GetUtcNow().ToUnixTimeSeconds(), chosen);
++                }
              }
  
              await PushAllAsync(chosen);
@@ -126,7 +309,7 @@ diff --git a/src/SpiritUnite.Core/Battle/DeskManager.cs b/src/SpiritUnite.Core/B
              var locked = new RoomOutcome();
              bool pickComplete;
              lock (gate)
-@@ -985,9 +1019,6 @@ public sealed class DeskManager
+@@ -985,9 +1147,6 @@ public sealed class DeskManager
          }
      }
  
@@ -136,7 +319,7 @@ diff --git a/src/SpiritUnite.Core/Battle/DeskManager.cs b/src/SpiritUnite.Core/B
      private static TimeSpan BotChooseDelay(BattleDesk desk) => desk.DeskInfo.ManMachine == CpuMatch.ManMachine
          ? RandomBotPickDelay(FirstCpuMatchBotChooseStep, LastCpuMatchBotChooseStep)
          : RandomBotPickDelay(FirstBotChooseStep, LastBotChooseStep);
-@@ -1363,6 +1394,7 @@ public sealed class DeskManager
+@@ -1363,6 +1522,7 @@ public sealed class DeskManager
                      {
                          FakeUid = npc.Uid,
                          FakeLevel = npc.AcntLevel,
@@ -144,7 +327,7 @@ diff --git a/src/SpiritUnite.Core/Battle/DeskManager.cs b/src/SpiritUnite.Core/B
                          Gender = npc.Gender,
                          HeadId = npc.HeadId,
                          ContestantAction = npc.ContestantAction,
-@@ -1372,7 +1404,7 @@ public sealed class DeskManager
+@@ -1372,7 +1532,7 @@ public sealed class DeskManager
                          ContestantCameraDis = npc.ContestantCameraDis,
                          ContestantDir = npc.ContestantDir,
                          ContestantPos = new pbCOMDT_TRAINER_IMAGE_POSITION(),
@@ -153,7 +336,7 @@ diff --git a/src/SpiritUnite.Core/Battle/DeskManager.cs b/src/SpiritUnite.Core/B
                          UserPlantInfo = npc.UserPlantInfo.Clone(),
                          Effect = new pbCOMDT_CONTESTANT_EFFECT_LIST(),
                          PokemonEffect = new pbCOMDT_CONTESTANT_POKEMON_EFFECT_INFO { Position = new pbCOMDT_TRAINER_IMAGE_POSITION() },
-@@ -1623,7 +1655,7 @@ public sealed class DeskManager
+@@ -1623,7 +1783,7 @@ public sealed class DeskManager
              ? NoHeroID
              : freeOccupationTypes.Length == 0
                  ? RandomOf(freeHeroIDs)
@@ -162,7 +345,7 @@ diff --git a/src/SpiritUnite.Core/Battle/DeskManager.cs b/src/SpiritUnite.Core/B
          logger.LogInformation(
              "Desk {DeskID}: NPC {FakeUid} in camp {Camp} picked hero {HeroID} (OccupationType {OccupationType}) from a pool of {PoolSize}; camp OccupationTypes before {CampOccupationTypes}",
              desk.DeskID,
-@@ -1636,12 +1668,22 @@ public sealed class DeskManager
+@@ -1636,12 +1796,22 @@ public sealed class DeskManager
          return heroID;
      }
  
@@ -188,7 +371,7 @@ diff --git a/src/SpiritUnite.Core/Battle/DeskManager.cs b/src/SpiritUnite.Core/B
      private static int RandomOf(int[] choices) => choices[Random.Shared.Next(choices.Length)];
  
      private int[] NpcHeroPool(BattleDesk desk) =>
-@@ -1714,13 +1756,29 @@ public sealed class DeskManager
+@@ -1714,13 +1884,29 @@ public sealed class DeskManager
              return false;
          }
  
@@ -220,7 +403,7 @@ diff --git a/src/SpiritUnite.Core/Battle/DeskManager.cs b/src/SpiritUnite.Core/B
      private static void LockNpc(BattleDesk desk, DeskPlayer npc, RoomOutcome outcome)
      {
          npc.ChoiceHero.IsHeroLocked = DeskPlayer.HeroLocked;
-@@ -1983,6 +2041,7 @@ public sealed class DeskManager
+@@ -1983,6 +2169,7 @@ public sealed class DeskManager
              }
  
              player.ChoiceHero = BuildNpcChoiceHero(heroID, player.NpcConfig, NpcHeldItemLoadoutOf(desk), showsWayTip: true, now);

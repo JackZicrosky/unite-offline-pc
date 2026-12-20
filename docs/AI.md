@@ -46,8 +46,15 @@ pushing until the end!" are followed by teammates, more reliably the higher thei
 **Paths:** on the selection screen every bot announces its path: two top, two bottom, one in the middle, its Pokémon's usual path first. Choose one yourself and a bot makes room. In two test matches all eight
 teammates went where they had announced.
 
-**Picks:** `ai-meta.txt` is a tier list (January 2025, the time of version 1.17.2) and a list of answers by role. Beginners ignore it, Masters follow it closely. Hidden enemy picks are never used:
-only a draft's visible picks, or your favourites from earlier matches.
+**Picks:** each team's bots plan their Pokemon and lanes together (`BotTeamPlan`): one of each role if they can (attacker,
+all-rounder, defender, speedster, supporter), a speedster or all-rounder in the jungle, a front line plus damage in each side
+lane. Your pick and path are planned around: your role is not doubled, your lane is yours, and Pokemon that work well with
+yours count more (most in your lane). When you pick, move path or cancel, your teammate bots plan again 0.8 s after your last
+change; a bot keeps what it shows unless the new team is clearly better, so they never keep swapping among themselves. A
+teammate bot hands over a Pokemon you choose and picks again. `ai-meta.txt` holds the tier list (January 2025, moved by the
+Master rank top 100 of February 11, 2025), what each Pokemon does for a team (carry, heal, peel, engage, dive), how well those
+go together, well-known pairs and jungle-capable Pokemon; beginners ignore tiers, Masters follow them closely. Hidden enemy
+picks are never used.
 
 **Learning:** with *Bots get to know you* on, Veteran bots and above use a small file about you (favourite Pokemon, usual path, how often you fight, how much you carry before scoring). It stays on your PC, can be
 read, copied and deleted in F10 > Bots, and is not used when friends play with you.

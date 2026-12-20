@@ -9,7 +9,7 @@ namespace SpiritUnite;
 /// </summary>
 public static class BotDraft
 {
-    private static readonly double[] TierTrust = [0, 0.3, 0.7, 1.1, 1.5, 2.0];   // Beginner .. Master
+    internal static readonly double[] TierTrust = [0, 0.3, 0.7, 1.1, 1.5, 2.0];   // Beginner .. Master
     private static readonly string[] Roles = ["Supporter", "AllRounder", "Attacker", "Defender", "Speedster"];   // occupation types 6 .. 10
 
     public static int RoleOf(string name) => Array.IndexOf(Roles, name) is >= 0 and var at ? at + 6 : 0;
@@ -57,7 +57,7 @@ public static class BotDraft
     private static HashSet<int> AnswersTo(Dictionary<string, string> lines, IReadOnlyCollection<int> roles) =>
         [.. roles.CountBy(role => role).Where(entry => entry.Value >= 2).SelectMany(entry => lines.GetValueOrDefault(entry.Key is >= 6 and <= 10 ? Roles[entry.Key - 6] : "", "").Split(',', StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries)).Select(RoleOf).Where(role => role > 0)];
 
-    private static Dictionary<string, string> Read(string? path)
+    internal static Dictionary<string, string> Read(string? path)
     {
         var lines = new Dictionary<string, string>(StringComparer.Ordinal);
         try

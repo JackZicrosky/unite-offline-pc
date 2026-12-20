@@ -1,9 +1,11 @@
 # Which Pokemon strong bots like to pick. Edit it freely: it is read again at every match, nothing has to be built.
 # Numbers are Pokedex numbers of the first stage (4 is Charmander, so Charizard), the words after them are only for you.
-# Source of this list: a public tier list for January 2025 (the date this version of the game belongs to), see docs/AI.md.
+# Source of this list: a public tier list for January 2025 (the date this version of the game belongs to), see docs/AI.md,
+# moved by the Master rank top 100's most played Pokemon of February 11, 2025 (Game8): Galarian Rapidash, Urshifu,
+# Blissey, Tsareena, Zoroark, Mewtwo Y, Scizor, Blaziken, Miraidon, Venusaur.
 # How much a tier counts depends on the bot's rank: Beginner bots ignore it, Master bots follow it closely (still with some variety).
-S = 255 Blaziken, 113 Blissey, 764 Comfey, 491 Darkrai, 280 Gardevoir, 250 Ho-Oh, 8150 Mewtwo Y, 778 Mimikyu, 54 Psyduck, 79 Slowbro
-A = 37 Alolan Ninetales, 936 Armarouge, 7 Blastoise, 794 Buzzwole, 609 Chandelure, 35 Clefable, 92 Gengar, 471 Glaceon, 656 Greninja, 129 Gyarados, 653 Delphox, 557 Crustle, 196 Espeon, 131 Lapras, 720 Hoopa, 470 Leafeon, 7150 Mewtwo X, 700 Sylveon, 957 Tinkaton, 708 Trevenant, 197 Umbreon, 892 Urshifu, 25 Pikachu, 1 Venusaur, 888 Zacian, 570 Zoroark
+S = 77 Galarian Rapidash, 892 Urshifu, 255 Blaziken, 113 Blissey, 764 Comfey, 491 Darkrai, 280 Gardevoir, 250 Ho-Oh, 9150 Mewtwo Y, 778 Mimikyu, 54 Psyduck, 79 Slowbro
+A = 37 Alolan Ninetales, 936 Armarouge, 7 Blastoise, 794 Buzzwole, 609 Chandelure, 35 Clefable, 92 Gengar, 471 Glaceon, 656 Greninja, 129 Gyarados, 653 Delphox, 557 Crustle, 196 Espeon, 131 Lapras, 720 Hoopa, 470 Leafeon, 150 Mewtwo X, 700 Sylveon, 957 Tinkaton, 708 Trevenant, 197 Umbreon, 25 Pikachu, 763 Tsareena, 123 Scizor, 1008 Miraidon, 1 Venusaur, 888 Zacian, 570 Zoroark
 C = 183 Azumarill, 443 Garchomp, 820 Greedent, 122 Mr. Mime, 845 Cramorant
 D = 884 Duraludon
 # (everything else counts as B)
@@ -15,3 +17,32 @@ Speedster = Defender, AllRounder, Supporter
 AllRounder = Attacker, Defender
 Defender = Attacker, AllRounder
 Supporter = Speedster, Attacker
+
+# ---- Team planning: how the bots of a team agree on their picks (docs/AI.md, "Picks") ----
+# Each team's bots plan together: one of each role if they can, the players' picks kept and their lane left to them.
+# What a Pokemon does for a team (one or more tags):
+#   carry  = deals the damage and needs others to keep it alive     heal   = heals or shields allies
+#   peel   = keeps divers off an ally (stuns, walls, pushes)          engage = starts fights, holds the front
+#   dive   = goes in after the enemy's back line
+tag.carry = 1 Venusaur, 25 Pikachu, 37 Alolan Ninetales, 280 Gardevoir, 656 Greninja, 700 Sylveon, 724 Decidueye, 813 Cinderace, 845 Cramorant, 884 Duraludon, 196 Espeon, 653 Delphox, 471 Glaceon, 151 Mew, 885 Dragapult, 609 Chandelure, 816 Inteleon, 9150 Mewtwo Y, 1008 Miraidon, 936 Armarouge
+tag.heal = 113 Blissey, 829 Eldegoss, 35 Clefable, 39 Wigglytuff, 764 Comfey, 720 Hoopa, 700 Sylveon, 197 Umbreon, 250 Ho-Oh
+tag.peel = 54 Psyduck, 122 Mr. Mime, 302 Sableye, 79 Slowbro, 39 Wigglytuff, 37 Alolan Ninetales, 720 Hoopa, 131 Lapras, 557 Crustle, 197 Umbreon, 706 Goodra, 7 Blastoise
+tag.engage = 143 Snorlax, 557 Crustle, 131 Lapras, 708 Trevenant, 220 Mamoswine, 246 Tyranitar, 7 Blastoise, 79 Slowbro, 250 Ho-Oh, 820 Greedent, 147 Dragonite, 129 Gyarados, 870 Falinks, 374 Metagross, 122 Mr. Mime, 54 Psyduck
+tag.dive = 4 Charizard, 66 Machamp, 443 Garchomp, 448 Lucario, 763 Tsareena, 679 Aegislash, 183 Azumarill, 794 Buzzwole, 123 Scizor, 892 Urshifu, 888 Zacian, 255 Blaziken, 150 Mewtwo X, 778 Mimikyu, 937 Ceruledge, 957 Tinkaton, 92 Gengar, 359 Absol, 661 Talonflame, 807 Zeraora, 84 Dodrio, 570 Zoroark, 470 Leafeon, 906 Meowscarada, 491 Darkrai, 77 Galarian Rapidash
+# How well two tags work together (-1 .. 1.5); a pair of Pokemon counts its best tag pair (or its worst, if none is good).
+pair.carry+heal = 1.0
+pair.carry+peel = 0.8
+pair.carry+engage = 0.7
+pair.dive+engage = 0.8
+pair.dive+heal = 0.6
+pair.engage+heal = 0.4
+pair.dive+carry = 0.3
+pair.peel+heal = 0.2
+pair.carry+carry = -0.3
+pair.heal+heal = -0.4
+pair.peel+peel = -0.2
+# Well-known pairs that count more than their tags.
+duos = 764 Comfey & 9150 Mewtwo Y, 764 Comfey & 1 Venusaur, 764 Comfey & 471 Glaceon, 113 Blissey & 9150 Mewtwo Y, 113 Blissey & 892 Urshifu, 54 Psyduck & 471 Glaceon, 54 Psyduck & 37 Alolan Ninetales, 720 Hoopa & 9150 Mewtwo Y
+# Lanes. Speedsters belong in the jungle, everyone else in the lane the game suggests for it (or the other side lane).
+# These can also take the jungle:
+lane.jungle = 885 Dragapult, 448 Lucario, 888 Zacian, 150 Mewtwo X, 255 Blaziken, 66 Machamp, 443 Garchomp, 763 Tsareena, 4 Charizard, 183 Azumarill, 892 Urshifu, 937 Ceruledge
