@@ -180,12 +180,30 @@ static uint8_t *tp_decode(NvnTexture *t, TexBackend *b, const uint8_t *mem) {
         free(blocks);
         return out;
     }
+    if (fmt_of(t->format).vf == VK_FORMAT_R8_UNORM && t->layout.fmt && t->layout.fmt->bpb == 1) {   // (font atlases, masks: grey)
+        uint8_t *g = malloc((uint64_t)l.wb * l.hb);
+        if (!g) { free(out); return NULL; }
+        if (linear) for (uint32_t y = 0; y < l.hb; y++) memcpy(g + (uint64_t)y * l.wb, src + (uint64_t)y * t->stride, l.wb);
+        else tegra_deswizzle(src, g, l.wb, l.hb, 1, 1, l.block_height_log2, l.block_depth_log2);
+        for (uint64_t i = 0; i < (uint64_t)l.w * l.h; i++) { uint8_t v = g[(i / l.w) * l.wb + i % l.w]; out[i * 4] = out[i * 4 + 1] = out[i * 4 + 2] = v; out[i * 4 + 3] = 255; }
+        free(g);
+        return out;
+    }
     int k = tp_fmt4(fmt_of(t->format).vf);
     if (!k || !t->layout.fmt || t->layout.fmt->bpb != 4) { free(out); return NULL; }
     if (linear) for (uint32_t y = 0; y < l.hb; y++) memcpy(out + (uint64_t)y * l.wb * 4, src + (uint64_t)y * t->stride, l.wb * 4);
     else tegra_deswizzle(src, out, l.wb, l.hb, 1, 4, l.block_height_log2, l.block_depth_log2);
     if (k == 2) for (uint64_t i = 0; i < (uint64_t)l.w * l.h; i++) { uint8_t c = out[i * 4]; out[i * 4] = out[i * 4 + 2]; out[i * 4 + 2] = c; }
     return out;
+}
+
+// a replacement's pixels in the layout of the original: BGRA swapped; a one-channel (R8) original reads (r, 0, 0, 1)
+static void tp_fix(NvnTexture *t, uint8_t *px, uint32_t w, uint32_t h) {
+    VkFormat vf = fmt_of(t->format).vf;
+    if (tp_fmt4(vf) == 2)
+        for (uint64_t i = 0; i < (uint64_t)w * h; i++) { uint8_t c = px[i * 4]; px[i * 4] = px[i * 4 + 2]; px[i * 4 + 2] = c; }
+    else if (vf == VK_FORMAT_R8_UNORM)
+        for (uint64_t i = 0; i < (uint64_t)w * h; i++) { px[i * 4 + 1] = px[i * 4 + 2] = 0; px[i * 4 + 3] = 255; }
 }
 
 static bool texpack_srgb(NvnTexture *t, TexBackend *b) {
@@ -236,8 +254,7 @@ static bool texpack_upload(NvnTexture *t, TexBackend *b, const uint8_t *mem, uin
         uint8_t *px = p ? tp_read_tga(p, &w, &h) : NULL;
         if (px) {
             extern uint32_t vk_view_gen;
-            if (tp_fmt4(fmt_of(t->format).vf) == 2)
-                for (uint64_t i = 0; i < (uint64_t)w * h; i++) { uint8_t c = px[i * 4]; px[i * 4] = px[i * 4 + 2]; px[i * 4 + 2] = c; }
+            tp_fix(t, px, w, h);
             b->rp_px = px; b->rp_w = w; b->rp_h = h; b->rp_key = key; b->rp_idx = tp_index(key) + 1;
             destroy_image(b);
             create_image(t, b);
@@ -259,8 +276,7 @@ up:
             vk_view_gen++;
             return false;
         }
-        if (tp_fmt4(fmt_of(t->format).vf) == 2)
-            for (uint64_t i = 0; i < (uint64_t)w * h; i++) { uint8_t c = px[i * 4]; px[i * 4] = px[i * 4 + 2]; px[i * 4 + 2] = c; }
+        tp_fix(t, px, w, h);
         b->rp_px = px;
     }
     if (b->width != b->rp_w || b->height != b->rp_h) {   // (made again elsewhere at the guest size: once more with ours)

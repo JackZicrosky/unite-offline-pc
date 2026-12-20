@@ -38,3 +38,7 @@
 308ed40 RolePhotoRenderCtrl.ProcessRolePhotoRender
 308fbc0 RolePhotoRenderCtrl.RenderPipeline_endCameraRendering
 308f770 RolePhotoRenderCtrl.ReadBackToTexture
+6ea1c10 Text.OnPopulateMesh
+6ea27a0 Text.get_preferredWidth
+6ea2930 Text.get_preferredHeight
+6ea18b0 Text.GetGenerationSettings

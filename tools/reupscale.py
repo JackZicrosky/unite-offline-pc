@@ -7,6 +7,9 @@ UI sprite sheets (mostly transparent) keep their anime-model replacements, which
     strays from it;
   * normal maps (bluish or red-green data pictures) and flat masks: plain Lanczos 2x (an upscaler would bend the data).
 python tools/reupscale.py <run folder> [--dry]   (close the game first)
+--janai <model.onnx>: use an IllustrationJaNai 4x ONNX model instead (run with the venv python that has onnxruntime-gpu;
+  tools/janai_up.py), downscaled to 2x, no blend: sharper and truer to painted art than x4plus.
+--keep <hash,...>: pictures never touched (a replacement the player made by hand).
 """
 import sys, os; sys.path.insert(0, os.path.join(os.environ.get('UNITE_ROOT') or os.path.abspath(os.path.join(os.path.dirname(os.path.abspath(__file__)), '..')), 'tools')); import paths as _P
 import argparse, subprocess, sys, tempfile
@@ -31,13 +34,15 @@ def main():
     ap.add_argument('--esrgan', type=Path, default=Path(__file__).resolve().parent.parent / 'ext' / 'realesrgan')
     ap.add_argument('--min', type=int, default=512, help='only pictures at least this wide or tall')
     ap.add_argument('--dry', action='store_true')
+    ap.add_argument('--janai', type=Path)
+    ap.add_argument('--keep', default='')
     a = ap.parse_args()
     dump, rep = a.run / 'textures' / 'dump', a.run / 'textures' / 'replace'
     exe = a.esrgan / 'realesrgan-ncnn-vulkan.exe'
     todo = {'art': [], 'data': [], 'ui': []}
     for f in sorted(dump.glob('*.tga')):
         w, h = map(int, f.stem.rsplit('_', 1)[1].split('x'))
-        if max(w, h) < a.min or not (rep / f.name).exists(): continue
+        if max(w, h) < a.min or not (rep / f.name).exists() or f.stem.split('_')[0] in a.keep.split(','): continue
         im = Image.open(f).convert('RGBA')
         todo[kind(im)].append((f, im))
     print({k: len(v) for k, v in todo.items()})
@@ -46,6 +51,15 @@ def main():
         return
     for f, im in todo['data']:
         im.resize((im.width * 2, im.height * 2), Image.LANCZOS).save(rep / f.name)
+    if a.janai:
+        sys.path.insert(0, str(Path(__file__).resolve().parent)); import janai_up
+        for i, (f, im) in enumerate(todo['art']):
+            size = (im.width * 2, im.height * 2)
+            out = janai_up.run(str(a.janai), im).resize(size, Image.LANCZOS).convert('RGBA')
+            out.putalpha(im.split()[3].resize(size, Image.LANCZOS))
+            out.save(rep / f.name)
+            print(f'{i + 1}/{len(todo["art"])} {f.stem}: janai', flush=True)
+        return
     with tempfile.TemporaryDirectory() as t:
         t = Path(t)
         for i, (f, im) in enumerate(todo['art']):

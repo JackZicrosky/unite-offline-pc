@@ -302,3 +302,39 @@ static void photo_window(u64 frames, const char *why) {
 HOOK(308ed40) { photo_window(30, "trainer photo started"); o_308ed40(c); }       // RolePhotoRenderCtrl.ProcessRolePhotoRender
 HOOK(308fbc0) { photo_window(4, "trainer photo camera"); o_308fbc0(c); }        // RolePhotoRenderCtrl.RenderPipeline_endCameraRendering
 HOOK(308f770) { photo_window(2, "trainer photo read back"); o_308f770(c); }     // RolePhotoRenderCtrl.ReadBackToTexture
+
+// Sharper UI text. The game's Text (UGUI) asks the font for glyphs at fontSize x pixelsPerUnit (the field at +0xec, read by
+// GetGenerationSettings as the generator's scaleFactor) and divides the mesh by the same field, so while OnPopulateMesh
+// runs with the field multiplied, glyphs are rasterized from the game's own font at a higher pixel size and the layout
+// is unchanged. The size the game picks is for its 1080p canvas; drawn at 1440p and above, those glyphs are magnified
+// (soft). UNITE_TEXT_SCALE (default 2; 1 = the game's own) sets the factor.
+static float text_scale() {
+    static float k = -1;
+    if (k < 0) { const char* e = getenv("UNITE_TEXT_SCALE"); k = e && *e ? (float)atof(e) : 2.0f; if (!(k >= 1 && k <= 4)) k = 1; printf("[text] glyphs rasterized at %.2fx the game's size\n", k); fflush(stdout); }
+    return k;
+}
+static void text_scaled(Ctx* c, void (*o)(Ctx*));
+HOOK(6ea1c10) { text_scaled(c, o_6ea1c10); }
+// (and the same while the layout measures the text: a box sized to fit (ContentSizeFitter, layout groups) is measured with
+// the glyphs it will be filled with, or a line a hair wider at the larger size wraps)
+static thread_local int text_in;
+static void text_scaled(Ctx* c, void (*o)(Ctx*)) {
+    u64 t = c->x[0]; float k = text_scale(); float* ppu = t ? (float*)(t + 0xec) : nullptr; float was = ppu ? *ppu : 0;
+    if (k == 1 || !(was > 0 && was < 16)) { o(c); return; }
+    *ppu = was * k; text_in++; o(c); text_in--; *ppu = was;
+}
+// Glyph advances are whole pixels at the rasterized size: at the game's size they round down often enough that a line
+// fits its box only by that, and at the larger size the same line wraps. While scaled, a wrapping text's box is 4 % wider,
+// its pivot moved so the line stays where it was: left text keeps its left edge, centred its centre, right its right edge.
+// (TextGenerationSettings: textAnchor +0x2c, horizontalOverflow +0x44 (0 wrap), generationExtents +0x48, pivot +0x50)
+HOOK(6ea18b0) {
+    u64 out = c->x[8]; o_6ea18b0(c);
+    if (!text_in || !out || *(int*)(out + 0x44) != 0) return;
+    float* ext = (float*)(out + 0x48); float* piv = (float*)(out + 0x50); float E = ext[0], p = piv[0];
+    if (!(E > 0)) return;
+    float E2 = E * 1.04f; int col = *(int*)(out + 0x2c) % 3;
+    piv[0] = col == 0 ? p * E / E2 : col == 1 ? 0.5f + (p - 0.5f) * E / E2 : 1 - (1 - p) * E / E2;
+    ext[0] = E2;
+}
+HOOK(6ea27a0) { text_scaled(c, o_6ea27a0); }
+HOOK(6ea2930) { text_scaled(c, o_6ea2930); }
