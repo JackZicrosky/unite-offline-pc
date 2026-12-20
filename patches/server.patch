@@ -6657,6 +6657,22 @@ diff --git a/src/SpiritUnite.Core/Protobuf/pb_protocol.proto b/src/SpiritUnite.C
 -  int32 TaskID = 289808;
 +  int32 TaskID = 22390;
  }
+diff --git a/src/SpiritUnite.Core/Resource/ImageCdnFolder.cs b/src/SpiritUnite.Core/Resource/ImageCdnFolder.cs
+--- a/src/SpiritUnite.Core/Resource/ImageCdnFolder.cs
++++ b/src/SpiritUnite.Core/Resource/ImageCdnFolder.cs
+@@ -30,6 +30,12 @@ public sealed class ImageCdnFolder(IOptions<ResourceArchiveOptions> options, ILo
+         return file is { Exists: true, IsDirectory: false, PhysicalPath: not null } ? file : null;
+     }
+ 
++    /// <summary>Any picture in one folder (relative, ending in '/'), or null.</summary>
++    public IFileInfo? AnyIn(string relativeFolder) =>
++        files is { } provider && relativeFolder.Length <= MaximumPathLength && !relativeFolder.Contains('\\')
++            ? provider.GetDirectoryContents(relativeFolder).Where(file => !file.IsDirectory && file.Name.EndsWith(ImageExtension, StringComparison.Ordinal)).OrderBy(file => file.Name, StringComparer.Ordinal).FirstOrDefault()
++            : null;
++
+     public Task StartAsync(CancellationToken cancellationToken)
+     {
+         var root = Path.Combine(options.Value.ResolveDirectory(), FolderName);
 diff --git a/src/SpiritUnite.Core/Servers/Http/ImageCdnEndpoints.cs b/src/SpiritUnite.Core/Servers/Http/ImageCdnEndpoints.cs
 --- a/src/SpiritUnite.Core/Servers/Http/ImageCdnEndpoints.cs
 +++ b/src/SpiritUnite.Core/Servers/Http/ImageCdnEndpoints.cs
@@ -6675,6 +6691,21 @@ diff --git a/src/SpiritUnite.Core/Servers/Http/ImageCdnEndpoints.cs b/src/Spirit
      }
  
      private static IResult ServeImage(string? path, HttpRequest request, ImageCdnFolder folder, ILoggerFactory loggers)
+@@ -21,6 +24,14 @@ public static class ImageCdnEndpoints
+         var clientAddress = request.HttpContext.Connection.RemoteIpAddress;
+         if (folder.Find(path ?? string.Empty) is not { PhysicalPath: { } physicalPath } file)
+         {
++            // A notice picture the official CDN had and this PC does not: the client waits on a notice page whose picture fails
++            // and stops taking input, so another notice picture of the folder stands in (the page's text still comes from the data).
++            if (path is not null && path.Contains("/Activity/Notice/", StringComparison.Ordinal) && folder.AnyIn(path[..(path.LastIndexOf('/') + 1)]) is { PhysicalPath: { } standIn } other)
++            {
++                logger.LogInformation("Image CDN has no {Path}; a stand-in notice picture is sent, from {Address}", LoggablePath(path), clientAddress);
++                return Results.File(standIn, ImageContentType, lastModified: other.LastModified, enableRangeProcessing: true);
++            }
++
+             logger.LogInformation("Image CDN has no {Path}, from {Address}", LoggablePath(path), clientAddress);
+             return Results.NotFound();
+         }
 diff --git a/src/SpiritUnite.Core/Servers/Http/MsdkEndpoints.cs b/src/SpiritUnite.Core/Servers/Http/MsdkEndpoints.cs
 --- a/src/SpiritUnite.Core/Servers/Http/MsdkEndpoints.cs
 +++ b/src/SpiritUnite.Core/Servers/Http/MsdkEndpoints.cs
