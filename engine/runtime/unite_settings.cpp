@@ -46,8 +46,8 @@ const pc_setting k_rows[] = {
      "not used while friends play with you.", "1", V_ON, N_ON, 0, 0, 0, 0, nullptr, nullptr, nullptr, nullptr},
     {"ai.assist", "Bots", "Teams", "The game's hidden help for bots", "The game secretly strengthens or weakens its bots by the score and by a level deficit, to keep matches close. Off: every bot plays with normal "
      "numbers and ranks differ only in what they do. Always off with friends. From the next match.", "0", V_OFF, N_OFF, 0, 0, 0, 0, nullptr, nullptr, nullptr, nullptr},
-    {"ai.strategy", "Bots", "Teams", "Team plays (experimental)", "Bots of Great and above plan together: objectives, defending, helping, trading goals, announcing it. In test matches this made strong bots slightly "
-     "worse, so it is off. Callouts work either way. Alone only, from the next match.", "0", V_OFF, N_OFF, 0, 0, 0, 0, nullptr, nullptr, nullptr, nullptr},
+    {"ai.strategy", "Bots", "Teams", "Team plays (experimental)", "Bots of Great and above look for undefended goals and help teammates who are outnumbered. In test matches this made strong bots neither better nor worse, so it is off. "
+     "Callouts work either way. Alone only, from the next match.", "0", V_OFF, N_OFF, 0, 0, 0, 0, nullptr, nullptr, nullptr, nullptr},
     SEAT("ai.ally2", "Single seats", "Teammate 2"), SEAT("ai.ally3", "Single seats", "Teammate 3"), SEAT("ai.ally4", "Single seats", "Teammate 4"), SEAT("ai.ally5", "Single seats", "Teammate 5"),
     SEAT("ai.opponent1", "Single seats", "Opponent 1"), SEAT("ai.opponent2", "Single seats", "Opponent 2"), SEAT("ai.opponent3", "Single seats", "Opponent 3"), SEAT("ai.opponent4", "Single seats", "Opponent 4"), SEAT("ai.opponent5", "Single seats", "Opponent 5"),
     {"net.mode", "Online", "Playing together", "Who can play", "Host: friends on your network join your game with the password below. Join: your game uses a friend's server instead of your own.", "offline", V_NET, N_NET, 0, 0, 0, R, nullptr, nullptr, nullptr, nullptr},

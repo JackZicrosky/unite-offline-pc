@@ -37,8 +37,13 @@ they are ahead, and bots get positions from the game itself instead of looking a
 
 Great, Veteran and Ultra measured in 12 fair 4v4 matches (each pairing four times, sides swapped): Ultra beat Great 4-0, Ultra beat Veteran 3-1, Veteran beat Great 4-0; each side won about half (5 and 7). Before the hidden help was removed, the rank made no difference at all: the same side won all seven control matches. (The test idles one bot per team; it now idles the other team's bot in the lane the player's team left empty, which removed a lean towards one side.)
 
-**Team plays (experimental, off).** Bots of Great and above can plan together: objectives, stopping a score, helping, trading goals, the last two minutes. Against an equal team without it they lost 23 of 32 test
-matches, so it stays off until someone makes it better. `UN_AI_SKIP=5,6` leaves out single plays; see the reasons in the source.
+**Team plays (experimental, off).** Bots of Great and above can plan together. No version tested so far beats an equal team (Master, 4v4) without it, so it stays off.
+
+- As first written, with every play on, it won 1 of 8 matches. It took fights at poor odds, ran too far to help, kept changing plans and counted players standing still as help. Those four are fixed.
+- Then 95 matches with balanced mixes of plays measured each one, in points a match (standard error 46): scoring at an undefended goal +49, helping a teammate +11, defending a goal -10, the last two minutes -30, objectives and trading them -35, fighting with the numbers -84.
+- A version with only the two best, scoring and helping, won 19 of 39 fresh matches. The game's own bots in its place won 18 of 40 (20 played alongside, 20 the day before). The points differed by +8 +- 41: no better, no worse.
+
+Switched on, the option now uses only those two, plus the preparation for a player it knows (not measured). `UN_AI_SKIP=31` brings every play back; `UN_AI_SKIP=5,6` leaves out the ones named. The map side matters in these tests: with the same bots on both teams one side won 13 of 20, so always play both sides equally.
 
 **Callouts** (the chat wheel: D-pad up, aim with the right stick, or the map): "Gather here!", "Retreat!", "Keep the pressure on!", "Now's our chance to score!", "Let's attack wild Pokémon!" and "Let's keep
 pushing until the end!" are followed by teammates, more reliably the higher their rank. In a test all four Master teammates ran across the map to the player. The game drops callouts sent too quickly.
