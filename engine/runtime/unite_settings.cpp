@@ -42,12 +42,12 @@ const pc_setting k_rows[] = {
      "often they miss one. No rank gets stronger statistics. From the next match.", "auto", V_RANK, N_RANK, 0, 0, 0, 0, nullptr, nullptr, nullptr, nullptr},
     {"ai.opponents", "Bots", "Teams", "Opponents", "How well the other team plays. From the next match.", "auto", V_RANK, N_RANK, 0, 0, 0, 0, nullptr, nullptr, nullptr, nullptr},
     {"ai.mixed", "Bots", "Teams", "Mixed teams", "Each bot may be one rank above or below its team's, as in real matches.", "0", V_OFF, N_OFF, 0, 0, 0, 0, nullptr, nullptr, nullptr, nullptr},
-    {"ai.learning", "Bots", "Teams", "Bots get to know you", "Veteran bots and above remember your favourite Pokemon and pick against it; with team plays on they also prepare for your path and style. Kept in a small text file on this PC only; "
+    {"ai.learning", "Bots", "Teams", "Bots get to know you", "Veteran bots and above remember your favourite Pokemon and pick against it. Kept in a small text file on this PC only; "
      "not used while friends play with you.", "1", V_ON, N_ON, 0, 0, 0, 0, nullptr, nullptr, nullptr, nullptr},
     {"ai.assist", "Bots", "Teams", "The game's hidden help for bots", "The game secretly strengthens or weakens its bots by the score and by a level deficit, to keep matches close. Off: every bot plays with normal "
      "numbers and ranks differ only in what they do. Always off with friends. From the next match.", "0", V_OFF, N_OFF, 0, 0, 0, 0, nullptr, nullptr, nullptr, nullptr},
-    {"ai.strategy", "Bots", "Teams", "Team plays (experimental)", "Bots of Great and above look for undefended goals and help teammates who are outnumbered. In test matches this made strong bots neither better nor worse, so it is off. "
-     "Callouts work either way. Alone only, from the next match.", "0", V_OFF, N_OFF, 0, 0, 0, 0, nullptr, nullptr, nullptr, nullptr},
+    {"ai.teamplays", "Bots", "Teams", "Team plays", "Veteran bots and above act as a team: they meet at the final objective before it appears, win the fight there first, and help teammates who are outnumbered. "
+     "Works for both teams. Off: the game's own bots, who mostly play for themselves. Callouts work either way. Alone only, from the next match.", "1", V_ON, N_ON, 0, 0, 0, 0, nullptr, nullptr, nullptr, nullptr},
     SEAT("ai.ally2", "Single seats", "Teammate 2"), SEAT("ai.ally3", "Single seats", "Teammate 3"), SEAT("ai.ally4", "Single seats", "Teammate 4"), SEAT("ai.ally5", "Single seats", "Teammate 5"),
     SEAT("ai.opponent1", "Single seats", "Opponent 1"), SEAT("ai.opponent2", "Single seats", "Opponent 2"), SEAT("ai.opponent3", "Single seats", "Opponent 3"), SEAT("ai.opponent4", "Single seats", "Opponent 4"), SEAT("ai.opponent5", "Single seats", "Opponent 5"),
     {"net.mode", "Online", "Playing together", "Who can play", "Host: friends on your network join your game with the password below. Join: your game uses a friend's server instead of your own.", "offline", V_NET, N_NET, 0, 0, 0, R, nullptr, nullptr, nullptr, nullptr},
@@ -175,5 +175,5 @@ bool unite_hidden(const char* key) {
         "controls.ability.rotate_speed", "controls.stick_camera_speed", "controls.gameplay", "graphics.dlss_trails", "launcher.auto_update", "game.save_backups"}; for (auto k : K) if (!strcmp(k, key)) return true; return false;
 }
 bool pc_settings_learning() { char b[8]; return !pc_settings_copy("ai.learning", b, sizeof b) || b[0] != '0'; }
-bool pc_settings_plays() { char b[8]; return pc_settings_copy("ai.strategy", b, sizeof b) && b[0] == '1'; }
+bool pc_settings_plays() { char b[8]; return pc_settings_copy("ai.teamplays", b, sizeof b) && b[0] == '1'; }
 bool pc_settings_assist() { char b[8]; return pc_settings_copy("ai.assist", b, sizeof b) && b[0] == '1'; }

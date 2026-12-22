@@ -37,13 +37,17 @@ they are ahead, and bots get positions from the game itself instead of looking a
 
 Great, Veteran and Ultra measured in 12 fair 4v4 matches (each pairing four times, sides swapped): Ultra beat Great 4-0, Ultra beat Veteran 3-1, Veteran beat Great 4-0; each side won about half (5 and 7). Before the hidden help was removed, the rank made no difference at all: the same side won all seven control matches. (The test idles one bot per team; it now idles the other team's bot in the lane the player's team left empty, which removed a lean towards one side.)
 
-**Team plays (experimental, off).** Bots of Great and above can plan together. No version tested so far beats an equal team (Master, 4v4) without it, so it stays off.
+**Team plays (on).** Bots of Veteran and above act as a team around the moment that decides matches. In 90 recorded matches more than half of all points came after 8:00, most of them from the team that took the final objective, and the game's own bots sent two or three to it and hardly ever contested it. So:
 
-- As first written, with every play on, it won 1 of 8 matches. It took fights at poor odds, ran too far to help, kept changing plans and counted players standing still as help. Those four are fixed.
-- Then 95 matches with balanced mixes of plays measured each one, in points a match (standard error 46): scoring at an undefended goal +49, helping a teammate +11, defending a goal -10, the last two minutes -30, objectives and trading them -35, fighting with the numbers -84.
-- A version with only the two best, scoring and helping, won 19 of 39 fresh matches. The game's own bots in its place won 18 of 40 (20 played alongside, 20 the day before). The points differed by +8 +- 41: no better, no worse.
+- the whole team meets beside the pit before 8:00 and waits together;
+- it fights first, together on the weakest enemy, and takes the objective when the way is clear or it is nearly down;
+- between fights, one bot goes to help an outnumbered teammate nearby.
 
-Switched on, the option now uses only those two, plus the preparation for a player it knows (not measured). `UN_AI_SKIP=31` brings every play back; `UN_AI_SKIP=5,6` leaves out the ones named. The map side matters in these tests: with the same bots on both teams one side won 13 of 20, so always play both sides equally.
+Against equal bots without it (Master, 4v4, both map sides equally) it won 30 of 40 fresh matches. The game's own bots in the same place won 7 of 20 played alongside and 18 of 40 before. Against all 60, the plays are worth 168 points a match (standard error 52), and the team took the final objective in 31 of 40 matches instead of 10 of 20. The rule for passing was fixed before the test.
+
+What did not help stays out: scoring at an undefended goal, defending, objectives as they come, fighting with the numbers, a last-two-minutes rush, a crew for the early objectives (-216 +- 95) and saving points before 8:00 (-137 +- 95). Earlier versions built from those won no more than they lost. Preparing for a known player's path and style is out too, because the tests cannot measure it.
+
+For tests: `UN_AI_SKIP=5,6` leaves out plays by reason number (`31`: none left out), `UN_AI_ONLY=51` gives them to one team, and `UN_AI_PLAN` names a file with `skip` and `only` lines that is read again at every match. The map side matters: with the same bots on both teams one side won 13 of 20, so always play both sides equally, and do not trust a dozen matches.
 
 **Callouts** (the chat wheel: D-pad up, aim with the right stick, or the map): "Gather here!", "Retreat!", "Keep the pressure on!", "Now's our chance to score!", "Let's attack wild Pokémon!" and "Let's keep
 pushing until the end!" are followed by teammates, more reliably the higher their rank. In a test all four Master teammates ran across the map to the player. The game drops callouts sent too quickly.
@@ -61,7 +65,7 @@ Master rank top 100 of February 11, 2025), what each Pokemon does for a team (ca
 go together, well-known pairs and jungle-capable Pokemon; beginners ignore tiers, Masters follow them closely. Hidden enemy
 picks are never used.
 
-**Learning:** with *Bots get to know you* on, Veteran bots and above use a small file about you (favourite Pokemon, usual path, how often you fight, how much you carry before scoring). It stays on your PC, can be
+**Learning:** with *Bots get to know you* on, Veteran bots and above use a small file about you (favourite Pokemon, usual path, how often you fight, how much you carry before scoring). Only the favourite Pokemon is used so far: they pick against it. It stays on your PC, can be
 read, copied and deleted in F10 > Bots, and is not used when friends play with you.
 
 **Checking a change:** `tools/ranks.sh out.txt "master beginner" "beginner master"` (Git Bash) plays matches at about seven times the speed, off-screen and silent, on a separate test save.

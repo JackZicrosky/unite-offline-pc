@@ -51,6 +51,7 @@ struct Unit { int moved_t = 0; Pos anchor; int id = 0, camp = 0, hp = 0, lvl = 1
 struct Goal { int id = 0, camp = 0; bool alive = true, base = false; Pos p; };
 struct Boss { int id = 0, hp = 0, kind = 0, first = 0; bool alive = false; Pos p; };
 struct Order { Job job = J_NONE; int target = 0, from = 0, want = 0, start = 0, until = 0, secs = 0; Pos at; bool picked = false; };
+static int g_cap = -1, g_cap_t = 0, g_bag[2];   // the team that took the final objective, and when
 static std::recursive_mutex g_m; static bool g_self; static bool g_human; static int g_t = -1, g_sense = 0, g_start = 0, g_camp2 = 0; static std::map<int, Unit> U; static Goal GO[10]; static int g_goals = 0; static std::map<int, Boss> B; static Order g_ord[2]; static int g_say[2], g_said[2]; static int g_elapsed, g_score[2], g_mark = -1;
 static const int ASK[] = {18000001, 18000002, 18000003, 4000026, 4000001, 4000002};
 static int man_camp() { for (auto& q : U) if (q.second.human) return q.second.camp; return 0; }
@@ -85,13 +86,21 @@ static void sense(Ctx* c, u64 ag) {          // the state of the match, four tim
     if (!g_goals) { static const int TAG[2][5] = {{50039, 50040, 50037, 50038, 50036}, {50020, 50021, 50018, 50019, 50017}}; for (int s = 0; s < 2; s++) for (int i = 0; i < 5; i++) { Goal q; q.id = I(f_2980960, ag, TAG[s][i]); q.camp = s ? g_camp2 : 103 - g_camp2; q.base = i == 4; q.p = where(c, q.id); if (q.id > 0 && q.p.ok) GO[g_goals++] = q; }
         LOG("[ai] %d goals, camp2 %d\n", g_goals, g_camp2); if (!g_goals) g_goals = -1; }
     for (int i = 0; i < g_goals; i++) if (GO[i].alive) GO[i].alive = I(f_2966ee0, ag, GO[i].id) == 1;
+    int bag_now[2] = {}; for (auto& q : U) if (q.second.alive) bag_now[side(q.second.camp)] += q.second.energy;
+    std::map<int, bool> bwas; for (auto& q : B) bwas[q.first] = q.second.alive;
     for (auto& q : B) q.second.alive = false;
     for (int a : ASK) { int id = I(f_2966750, ag, a); if (id <= 0 || U.count(id)) continue; Boss& b = B[id]; if (!b.id) { b.first = g_elapsed; LOG("[ai] objective %d (search %d, unit %d) at %d:%02d\n", id, a, I(f_296b3c0, ag, id), g_elapsed / 60000, g_elapsed / 1000 % 60); } b.id = id; b.kind = a; b.alive = true; b.p = where(c, id); b.hp = I(f_2967290, ag, id); }
+    for (auto& q : B) if (bwas[q.first] && !q.second.alive && g_elapsed > 480500) { int up0 = bag_now[0] - g_bag[0], up1 = bag_now[1] - g_bag[1]; if (std::max(up0, up1) >= 25) { g_cap = up1 > up0; g_cap_t = g_t; LOG("[cap] %d:%02d final objective to side %d (bags %+d %+d)\n", g_elapsed / 60000, g_elapsed / 1000 % 60, 51 + g_cap, up0, up1); } }
+    g_bag[0] = bag_now[0]; g_bag[1] = bag_now[1];
+    if (ailog()) for (auto& q : B) { Boss& b = q.second; static std::map<int, int> at; bool fell = bwas[q.first] && !b.alive; if (!b.alive && !fell) continue; int n[2] = {}, hp[2] = {}, al[2] = {}, bag[2] = {};
+        for (auto& w : U) { const Unit& u = w.second; int s = side(u.camp); if (!u.alive) continue; al[s]++; bag[s] += u.energy; if (dist(u.p, b.p) < 13000) n[s]++, hp[s] += u.hp / 100; }
+        if (!fell && (g_t - at[q.first] < 3000 || (b.kind != 18000003 && !n[0] && !n[1]))) continue; at[q.first] = g_t;
+        LOG("[boss] %d:%02d.%d kind %d %s hp %d at %d,%d there %d-%d their hp %d-%d alive %d-%d bag %d-%d score %d-%d\n", g_elapsed / 60000, g_elapsed / 1000 % 60, g_elapsed / 100 % 10, b.kind, fell ? "FELL" : "up", b.hp / 100, b.p.x, b.p.z, n[0], n[1], n[0] ? hp[0] / n[0] : 0, n[1] ? hp[1] / n[1] : 0, al[0], al[1], bag[0], bag[1], g_score[0], g_score[1]); }
 }
 // ---- what the bots remember about the player (ai-memory.txt, on this PC only). Used when exactly one person plays: with friends every PC would need the same file.
 struct Memory { int matches = 0, wins = 0, aggression = 25, top = 50, objectives = 50, load = 15; std::map<int, int> hero; } ; static Memory g_mem; static bool g_mem_on, g_mem_saved; static int g_top_n, g_bot_n, g_obj_n, g_obj_all, g_load_sum, g_load_n, g_last_energy;
 static bool learning() { extern bool pc_settings_learning(); return pc_settings_learning(); }
-// the team plays below: off unless chosen (F10 > Bots). Against equal brains they win no more matches than they lose (docs/AI.md). Alone only: with friends every PC must decide alike.
+// the team plays below: on unless switched off (F10 > Bots). Against equal bots without them they win 3 of 4 matches (docs/AI.md). Alone only: with friends every PC must decide alike.
 static bool g_plays, g_assist; extern bool pc_settings_plays(), pc_settings_assist();
 static void recall() {
     { int h = 0; for (auto& q : U) h += q.second.human; static const char* e = getenv("UN_AI_PLAYS"); g_plays = e ? *e == '1' : h == 1 && pc_settings_plays(); static const char* a = getenv("UN_AI_ASSIST"); g_assist = a ? *a == '1' : h == 1 && pc_settings_assist(); memcpy(SKILL, h == 1 ? g_file : BUILT_IN, sizeof SKILL); LOG("[ai] team plays %s, hidden help %s\n", g_plays ? "on" : "off", g_assist ? "on" : "off"); }
@@ -113,7 +122,14 @@ static void remember() {
     m.matches++; int s = side(h->camp); m.wins += g_score[s] > g_score[!s];
     if (FILE* o = fopen(f, "w")) { fprintf(o, "matches = %d\nwins = %d\nfights_often = %d\ntop_path = %d\nat_objectives = %d\nscores_with = %d\n", m.matches, m.wins, m.aggression, m.top, m.objectives, m.load); for (auto& q : m.hero) fprintf(o, "hero.%d = %d\n", q.first, q.second); fclose(o); LOG("[mem] saved\n"); }
 }
-static const unsigned g_skip = [] { const char* e = getenv("UN_AI_SKIP"); if (!e || !*e) e = "4,5,6,7,10,12"; unsigned m = 0; for (; e && *e;) { m |= 1u << (atoi(e) & 31); e = strchr(e, ','); if (e) e++; } return m; }();   // (plays left out, by reason number: as shipped, those that did not help in 95 mixed test matches; UN_AI_SKIP=31 plays them all)
+// tests: which plays are left out (by reason number) and which camp plays them. UN_AI_PLAN names a file "skip 4,5" / "only 51", read again at every match, so one start can play many mixes.
+static unsigned g_skip; static int g_only;
+static bool play(int why) { return !(g_skip >> why & 1); }
+static void test_plan() {
+    auto mask = [](const char* e) { unsigned m = 0; for (; e && *e;) { m |= 1u << (atoi(e) & 31); e = strchr(e, ','); if (e) e++; } return m; };
+    const char* k = getenv("UN_AI_SKIP"); g_skip = mask(k && *k ? k : "3,4,5,6,7,10,11,12,14,15,16"); const char* o = getenv("UN_AI_ONLY"); g_only = o ? atoi(o) : 0;     // as shipped: the set that won 30 of 40 test matches (docs/AI.md); 31 plays them all
+    const char* f = getenv("UN_AI_PLAN"); FILE* i = f ? fopen(f, "r") : nullptr; if (!i) return; char l[200], w[16], v[160]; while (fgets(l, sizeof l, i)) if (sscanf(l, "%15s %159s", w, v) == 2) { if (!strcmp(w, "skip")) g_skip = mask(v); else if (!strcmp(w, "only")) g_only = atoi(v); } fclose(i); LOG("[plan] skip %x only %d\n", g_skip, g_only);
+}
 struct Near { int ally = 0, foe = 0, na = 0, nf = 0, closest = 1 << 28, foe_id = 0; };
 static Near around(const Unit& me, const Pos& p, int r, int predict) {
     Near n; int s = side(me.camp);
@@ -152,10 +168,29 @@ static void think(Ctx* c, u64 ag, Unit& me) {
     if (g_mem_on && g_mem.matches >= 2 && me.rank >= 3 && foe_man && here.nf == 0) {
         if (g_elapsed > 60000 && g_elapsed < 150000 && (g_mem.top > 65 || g_mem.top < 35) && me.lvl >= 4) for (int i = 0; i < g_goals; i++) if (GO[i].alive && GO[i].camp != me.camp && !GO[i].base && (GO[i].p.z > 0) == (g_mem.top > 50)) { int n = 0; for (auto& q : U) n += q.second.alive && q.second.camp == me.camp && dist(q.second.p, GO[i].p) < 16000; int want = g_mem.aggression > 40 ? 3 : 2; if (n < want && busy(J_GATHER, 0, 11) < 1 && dist(me.p, GO[i].p) < k.sight && ok(8)) { offer(J_GATHER, 47, GO[i].id, GO[i].p, 5000, 11); break; } }
         if (foe_man->alive && g_t - foe_man->last_t[s] < 3000 && foe_man->energy >= std::max(8, g_mem.load * 8 / 10)) for (int i = 0; i < g_goals; i++) if (GO[i].alive && GO[i].camp == me.camp && dist(foe_man->last[s], GO[i].p) < 16000 && dist(me.p, GO[i].p) < k.sight / 2 && busy(J_GATHER, GO[i].id, 11) < 2) offer(J_GATHER, 55, GO[i].id, GO[i].p, 4000, 11); }
+    // 7. the matches are decided at 8:00: half of all points come after it, most of them from the team that takes the final objective (about 30 energy
+    //    for everyone alive, scored double). The game's own bots send two and never contest it. So: the whole team there on time, and against whoever is there.
+    if (k.objective && k.finale && g_goals > 0) {
+        Pos pit, home; { Pos b0, b1; for (int i = 0; i < g_goals; i++) if (GO[i].base) (GO[i].camp == me.camp ? b0 : b1) = GO[i].p; if (b0.ok && b1.ok) pit = b0, pit.x = (b0.x + b1.x) / 2, pit.z = (b0.z + b1.z) / 2, home = pit, home.x += (b0.x - pit.x) / 8, home.z += (b0.z - pit.z) / 8; }
+        const Boss* fin = nullptr; for (auto& q : B) if (q.second.alive && g_elapsed > 480000 && q.second.first > 479000) fin = &q.second;
+        auto crew = [&](const Pos& p, int boss, int hp, int w, int v) { int d = dist(me.p, p), mine = power(me), foe = 0; for (auto& q : U) { const Unit& u = q.second; if (!u.alive || u.id == me.id) continue; if (u.camp == me.camp ? dist(u.p, p) < 14000 : g_t - u.last_t[s] < 4000 && dist(u.last[s], p) < 12000) (u.camp == me.camp ? mine : foe) += power(u); }
+            if (boss && !(d < 16000 && foe * 10 > mine * 14 && hp > 2500)) offer(J_ATTACK, v, boss, p, 3000, w); else offer(J_GATHER, v, 0, home, 2000, w); };
+        if (pit.ok && fin && me.hp >= 3000) {
+            int mine = power(me), foe = 0, nm = 1, nf = 0, left = 0; for (auto& q : U) { const Unit& u = q.second; if (!u.alive || u.id == me.id || afk(u)) continue; if (u.camp != me.camp) left++; if (u.camp == me.camp ? dist(u.p, fin->p) < 16000 : g_t - u.last_t[s] < 4000 && dist(u.last[s], fin->p) < 13000) (u.camp == me.camp ? mine : foe) += power(u), (u.camp == me.camp ? nm : nf)++; }
+            // fight first, objective second: they come one after another and get worn down by it; we wait beside it, together and unhurt
+            if (!play(17) || fin->hp <= 2000 || (nf ? mine * 10 >= foe * 11 : g_elapsed > 491000 || left <= nm - 2)) crew(fin->p, fin->id, fin->hp, 13, 96); else offer(J_GATHER, 96, 0, home, 1500, 13); }
+        else if (pit.ok && !fin && g_cap < 0 && g_elapsed > 440000 && g_elapsed < 486000 && me.hp >= 4500 && g_elapsed >= 480000 - dist(me.p, home) / 4 - 5000) offer(J_GATHER, 90, 0, home, 2000, 13);
+        // it is ours: everybody scores, spread over their goals
+        if (g_cap == s && g_t - g_cap_t < 45000 && me.energy > 0) for (int i = 0; i < g_goals; i++) if (GO[i].alive && GO[i].camp != me.camp) offer(J_SCORE, 98 - dist(me.p, GO[i].p) / 4000 - 6 * busy(J_SCORE, GO[i].id, 14), GO[i].id, GO[i].p, 5000, 14);
+        // the 3:00 objectives: the three nearest, there as it appears (once seen, its place is known for the next time)
+        if (g_elapsed < 460000 && me.hp >= 5000) for (auto& q : B) { const Boss& b = q.second; if (!b.alive || !b.p.ok) continue; int nearer = 0; for (auto& z : U) if (z.second.id != me.id && z.second.alive && !z.second.human && !afk(z.second) && z.second.camp == me.camp && dist(z.second.p, b.p) < dist(me.p, b.p)) nearer++; if (nearer < 3 && dist(me.p, b.p) < 45000) crew(b.p, b.id, b.hp, 15, 60); }
+        // the last minute before every goal counts double: fill the bag, score it after 8:00
+        if (g_elapsed > 435000 && g_elapsed < 480000 && me.energy < lim && here.nf == 0) offer(J_FARM, 44, 0, {}, 1500, 16);
+    }
     if (bv < 40) best = J_NONE;
     if (best != me.job || target != me.target) LOG("[ai] %d:%02d %d %s -> %s (%d, reason %d) hp %d lvl %d energy %d | near %d:%d\n", g_elapsed / 60000, g_elapsed / 1000 % 60, me.id, RANKS[me.rank], JOBS[best], bv, why, me.hp, me.lvl, me.energy, here.na, here.nf);
     // tell a human teammate (the same messages the game's own bots use); one per team every 15 seconds, and never for the same plan twice in a row
-    if (man && me.rank > 0 && best != J_NONE && (best != me.job || target != me.target) && g_t >= g_say[s]) { int id = why == 5 || why == 6 ? 20 : why == 4 && bv > 60 ? 62 : 0;
+    if (man && me.rank > 0 && best != J_NONE && (best != me.job || target != me.target) && g_t >= g_say[s]) { int id = why == 5 || why == 6 || why == 13 ? 20 : why == 4 && bv > 60 ? 62 : 0;
         if (id && (id != g_said[s] || g_t > g_say[s] + 15000)) { g_self = true; call(c, f_2959570, ag, id, 10000); g_self = false; g_say[s] = g_t + 15000; g_said[s] = id; LOG("[say] %d:%02d bot %d message %d (%s)\n", g_elapsed / 60000, g_elapsed / 1000 % 60, me.id, id, JOBS[best]); } }
     me.job = best; me.target = target; me.at = at; me.why = why; me.until = g_t + hold; me.next = g_t + k.think;
 }
@@ -210,8 +245,14 @@ static bool act(Ctx* c, u64 ag, Unit& me) {
     case J_FLEE: mind(4, 0x98, 800); if (n.nf && n.closest < 9000) return false;                                   // (its own escape: skills, dashes, dodging)
         { int to = 0, bd = 1 << 28; for (int i = 0; i < g_goals; i++) if (GO[i].alive && GO[i].camp == me.camp) { int a = dist(me.p, GO[i].p), foe = 1 << 28; for (auto& q : U) if (q.second.camp != me.camp && q.second.alive) foe = std::min(foe, dist(q.second.p, GO[i].p)); if (foe < a) a += 30000; if (a < bd) bd = a, to = GO[i].id; }   // then to our nearest goal that no foe reaches first: it heals
         if (to <= 0 || bd < 2000) return false; go(to); return true; }
-    case J_GATHER: if (d < 3500 || n.nf || me.hp < 2500) return false; go(me.target); return true;                   // (a foe close by: the fighting is up to its own brain)
-    case J_ATTACK: if (me.hp < 2500) return false; if (n.nf) { if (n.ally * 10 >= n.foe * 9) mind(3, 0xf8, 800); return false; } if (d > 9000) { go(me.target); return true; } if (me.why == 9) { call(c, f_2975ba0, ag); call(c, f_297a9b0, ag, me.target, 1); return true; } mind(8, 0xa8, 800); return false;
+    case J_GATHER: if (me.why == 13 && !n.nf && d < 2500 && me.hp > 4500) { call(c, f_2975ba0, ag); return true; }                // (waiting beside the pit: no wandering off)
+        if (d < 3500 || n.nf || me.hp < 2500) return false; go(me.target); return true;                   // (a foe close by: the fighting is up to its own brain)
+    case J_ATTACK: if (me.hp < 2500) return false;
+        if (me.why == 13 || me.why == 15) {                                                                          // a crew: direct commands, since the bots' own brains only join in when it was their idea
+            int focus = 0, low = 1 << 28, bhp = B.count(me.target) ? B[me.target].hp : 10000; for (auto& q : U) { const Unit& u = q.second; if (u.alive && u.camp != me.camp && !afk(u) && u.seen[side(me.camp)] && (dist(u.p, me.p) < 7500 || (me.why == 13 && play(17) && dist(u.p, me.at) < 12000 && dist(u.p, me.p) < 16000)) && u.hp * (100 + 14 * u.lvl) / 100 < low) low = u.hp * (100 + 14 * u.lvl) / 100, focus = u.id; }
+            if (focus && (bhp > 1500 || d > 7000)) { if (n.ally * 10 < n.foe * 8 || me.hp < 3500) return false; if (!play(18)) { if (dist(U[focus].p, me.p) < 7000) { mind(3, 0xf8, 800); return false; } go(focus); return true; } call(c, f_2975ba0, ag); call(c, f_297a9b0, ag, focus, 1); return true; }   // together on the weakest; losing or hurt: its own brain gets it out
+            if (d > 9000) { go(me.target); return true; } call(c, f_2975ba0, ag); call(c, f_297a9b0, ag, me.target, 1); return true; }
+        if (n.nf) { if (n.ally * 10 >= n.foe * 9) mind(3, 0xf8, 800); return false; } if (d > 9000) { go(me.target); return true; } if (me.why == 9) { call(c, f_2975ba0, ag); call(c, f_297a9b0, ag, me.target, 1); return true; } mind(8, 0xa8, 800); return false;
     case J_SCORE: if (me.energy > 0) { if (d > 12000 && !n.nf) { go(me.target); return true; } mind(6, 0xf4, 800); } else mind(10, 0x118, 800); return false;
     case J_PUSH: if (!n.nf) mind(10, 0x118, 800); return false;
     case J_GUARD: if (!n.nf) mind(11, 0xb0, 800); return false;
@@ -247,12 +288,12 @@ HOOK(29834d0) {
     u64 ag = c->x[0], comp = ag ? *(u64*)(ag + 0x58) : 0; bool done = false;
     if (comp && *(u64*)(comp + 0x20)) { const char* kn = *(const char**)(*(u64*)ag + 0x10); bool pro = !strcmp(kn, "AgentHeroPro"); static int off = getenv("UN_AI_OFF") ? 1 : 0;
         if (!off && (pro || !strcmp(kn, "AgentHero"))) { std::lock_guard<std::recursive_mutex> l(g_m); knowledge(); int id = *(int*)(*(u64*)(comp + 0x20) + 0x1c), t = I(f_2afa140, 0);
-            if (g_t < 0 || t < g_t) { U.clear(); B.clear(); g_goals = 0; g_camp2 = 0; g_ord[0] = g_ord[1] = {}; g_sense = 0; g_start = t; g_say[0] = g_say[1] = 0; g_said[0] = g_said[1] = 0; g_mark = -1; LOG("[ai] new match, clock %d\n", t); } g_t = t;
+            if (g_t < 0 || t < g_t) { U.clear(); B.clear(); g_goals = 0; g_camp2 = 0; g_ord[0] = g_ord[1] = {}; g_sense = 0; g_start = t; g_cap = -1; g_cap_t = 0; g_bag[0] = g_bag[1] = 0; g_say[0] = g_say[1] = 0; g_said[0] = g_said[1] = 0; g_mark = -1; test_plan(); LOG("[ai] new match, clock %d\n", t); } g_t = t;
             if (t >= g_sense) { bool first = U.empty(); sense(c, ag); g_sense = t + 250; if (first) recall(); watch(); if (g_elapsed > 594000) remember(); if (ailog()) { static int n; int w = g_elapsed / 15000; if (!g_elapsed) n = 0; if (w > 0 && w < 8 && w != n) { n = w; for (auto& q : U) LOG("[lane] %d s: %d camp %d hero %d at %d,%d lvl %d\n", g_elapsed / 1000, q.first, q.second.camp, q.second.hero, q.second.p.x, q.second.p.z, q.second.lvl); } } }
             auto it = U.find(id); if (it != U.end() && !it->second.human) { Unit& me = it->second; if (me.ag != ag) { me.ag = ag; me.pro = pro; LOG("[ai] bot %d camp %d %s %s agent %llx\n", id, me.camp, RANKS[me.rank], pro ? "pro" : "plain", (unsigned long long)ag); }
-                static int idle = getenv("UN_AI_IDLE") ? 1 : 0, only = getenv("UN_AI_ONLY") ? atoi(getenv("UN_AI_ONLY")) : 0;
+                static int idle = getenv("UN_AI_IDLE") ? 1 : 0;
                 if (idle && me.camp != man_camp() && id == idle_pick(me.camp, t)) { c->x[0] = 1; return; }
-                if (only && me.camp != only) { c->x[0] = ag; c->x[1] = 0; o_29834d0(c); return; }
+                if (g_only && me.camp != g_only) { c->x[0] = ag; c->x[1] = 0; o_29834d0(c); return; }
                 if (me.alive && t >= me.next && t > g_start + 8000) think(c, ag, me); listen(me); done = act(c, ag, me);
                 if (!done && me.alive && t > g_start + 8000) { u32 h = (u32)(t / 400) * 2654435761u ^ (u32)id * 40503u; h ^= h >> 15; h *= 2246822519u; h ^= h >> 13; done = (int)(h % 100) < SKILL[me.rank].slow; } } } }   // a moment of hesitation: the bot keeps running, but decides and attacks nothing
     if (done) { c->x[0] = 1; return; } c->x[0] = ag; c->x[1] = 0; o_29834d0(c);
