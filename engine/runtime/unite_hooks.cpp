@@ -16,6 +16,22 @@ static std::string cs(u64 s) {          // a System.String as UTF-8
     if (!s) return "(null)"; int n = *(int*)(s + 0x10); if (n < 0 || n > 1 << 20) return "(bad)";
     std::string r(n * 3, 0); r.resize(WideCharToMultiByte(CP_UTF8, 0, (wchar_t*)(s + 0x14), n, r.data(), (int)r.size(), nullptr, nullptr)); return r;
 }
+// The game draws its lobby with edge smoothing (2 samples a pixel) and turns it off when a match begins (for the Switch's sake):
+// back on here, in the pipeline's asset (+0x58, as LODMgr.SyncUrpMSAASetting does for the lobby) and Unity's quality settings. The
+// renderer raises the 2 to graphics.msaa's samples. UN_MATCH_MSAA=0 or graphics.msaa "The game's own": as the game has it.
+extern "C" { void renderer_set_in_match(int on); int renderer_msaa_wanted(void); }
+void f_4176f70(Ctx* __restrict); void f_5c574b0(Ctx* __restrict);
+HOOK(300b470) {
+    o_300b470(c);
+    renderer_set_in_match(1);
+    const char* e = getenv("UN_MATCH_MSAA");
+    if ((e && *e == '0') || renderer_msaa_wanted() < 2) return;
+    c->x[0] = 0; f_4176f70(c);
+    if (c->x[0]) *(int*)(c->x[0] + 0x58) = 2;
+    c->x[0] = 2; c->x[1] = 0; f_5c574b0(c);
+    printf("[render] edge smoothing on for the match\n");
+}
+HOOK(300c450) { o_300c450(c); renderer_set_in_match(0); }
 static const char* dumpdir() { static const char* d = getenv("UN_DUMP"); return d; }
 static std::mutex g_dm;
 static void dump(const char* kind, const std::string& name, const void* p, size_t n) {

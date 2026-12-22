@@ -1,7 +1,9 @@
 """close the Unite window cleanly (only a window owned by this project's unite.exe), then wait for the launcher to finish"""
 import sys, os; sys.path.insert(0, os.path.join(os.environ.get('UNITE_ROOT') or os.path.abspath(os.path.join(os.path.dirname(os.path.abspath(__file__)), '..')), 'tools')); import paths as _P
-import ctypes as C,time
+import ctypes as C,time,re,subprocess,sys
 from ctypes import wintypes as W
+# the player's own game runs under the launcher: never close that one
+if re.search(rb'Pok[^\r\n]{1,3}mon Unite\.exe',subprocess.run(['tasklist'],capture_output=True).stdout): sys.exit('the player is playing (launcher open): nothing closed')
 u=C.windll.user32; k=C.windll.kernel32; found=[]
 @C.WINFUNCTYPE(W.BOOL,W.HWND,W.LPARAM)
 def cb(h,_):

@@ -15,6 +15,8 @@ import sys, os; sys.path.insert(0, os.path.join(os.environ.get('UNITE_ROOT') or 
 import argparse, subprocess, sys, tempfile
 from pathlib import Path
 from PIL import Image, ImageChops, ImageStat
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from texpack import keep_hidden_colour, resize_channels
 
 
 def kind(im):
@@ -50,14 +52,14 @@ def main():
         for k in ('art', 'data'): print(k, *[f.stem for f, _ in todo[k]])
         return
     for f, im in todo['data']:
-        im.resize((im.width * 2, im.height * 2), Image.LANCZOS).save(rep / f.name)
+        resize_channels(im, (im.width * 2, im.height * 2)).save(rep / f.name)
     if a.janai:
         sys.path.insert(0, str(Path(__file__).resolve().parent)); import janai_up
         for i, (f, im) in enumerate(todo['art']):
             size = (im.width * 2, im.height * 2)
             out = janai_up.run(str(a.janai), im).resize(size, Image.LANCZOS).convert('RGBA')
             out.putalpha(im.split()[3].resize(size, Image.LANCZOS))
-            out.save(rep / f.name)
+            keep_hidden_colour(out, im).save(rep / f.name)
             print(f'{i + 1}/{len(todo["art"])} {f.stem}: janai', flush=True)
         return
     with tempfile.TemporaryDirectory() as t:
@@ -68,7 +70,7 @@ def main():
             r = subprocess.run([str(exe), '-i', str(src), '-o', str(big), '-n', 'realesrgan-x4plus', '-s', '4', '-t', '256'],
                                cwd=a.esrgan, capture_output=True, creationflags=0x4000)   # (below-normal priority)
             size = (im.width * 2, im.height * 2)
-            plain = im.resize(size, Image.LANCZOS)
+            plain = resize_channels(im, size)
             if r.returncode or not big.exists():
                 out = plain; note = 'esrgan failed: plain'
             else:
@@ -78,7 +80,7 @@ def main():
                 else:
                     out = Image.blend(up, plain.convert('RGB'), 0.25).convert('RGBA'); out.putalpha(plain.split()[3]); note = 'x4plus'
                 big.unlink()
-            out.save(rep / f.name)
+            keep_hidden_colour(out, im).save(rep / f.name)
             print(f'{i + 1}/{len(todo["art"])} {f.stem}: {note}', flush=True)
 
 

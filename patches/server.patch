@@ -1002,7 +1002,23 @@ diff --git a/src/SpiritUnite.Core/Game/BattlePass/BattlePassActivities.cs b/src/
 diff --git a/src/SpiritUnite.Core/Game/Energy/EnergyCenter.cs b/src/SpiritUnite.Core/Game/Energy/EnergyCenter.cs
 --- a/src/SpiritUnite.Core/Game/Energy/EnergyCenter.cs
 +++ b/src/SpiritUnite.Core/Game/Energy/EnergyCenter.cs
-@@ -115,7 +115,7 @@ public static class EnergyCenter
+@@ -108,14 +108,21 @@ public static class EnergyCenter
+ 
+     public static int FindCurrentRewardPoolId(GameData gameData, DateTimeOffset now, PB_ENUM_ENUM_ENERGY_POOL_TYPE poolType) =>
+         poolType == PB_ENUM_ENUM_ENERGY_POOL_TYPE.PbEnumEnergyPoolTypeBadge
+-            ? FindCurrentPoolId(gameData.BadgeRewardPool.Rows.Select(pool => (pool.LotteryPoolId, pool.StartTime, pool.EndTime)), now)
+-            : FindCurrentPoolId(gameData.RewardPool.Rows.Select(pool => (pool.LotteryPoolId, pool.StartTime, pool.EndTime)), now);
++            ? FindCurrentPoolId(WithPrizes(gameData.BadgeRewardPool.Rows.Select(pool => (pool.LotteryPoolId, pool.StartTime, pool.EndTime)), gameData.BadgeReward.Rows.Select(row => row.LotteryPoolId)), now)
++            : FindCurrentPoolId(WithPrizes(gameData.RewardPool.Rows.Select(pool => (pool.LotteryPoolId, pool.StartTime, pool.EndTime)), gameData.LotteryReward.Rows.Select(row => row.LotteryPoolId)), now);
++
++    /// <summary>A pool without prizes (emblem pools 1 to 3) stops the client's Energy Rewards page from opening.</summary>
++    private static IEnumerable<(int LotteryPoolId, long StartTime, long EndTime)> WithPrizes(IEnumerable<(int LotteryPoolId, long StartTime, long EndTime)> pools, IEnumerable<int> prizePools)
++    {
++        var filled = prizePools.ToHashSet();
++        return pools.Where(pool => filled.Contains(pool.LotteryPoolId));
++    }
+ 
+     private static int FindCurrentPoolId(IEnumerable<(int LotteryPoolId, long StartTime, long EndTime)> poolRows, DateTimeOffset now)
      {
          var nowSeconds = now.ToUnixTimeSeconds();
          var pools = poolRows

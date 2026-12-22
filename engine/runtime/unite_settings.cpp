@@ -32,8 +32,19 @@ const char* const V_STYLE[] = {"custom", "casual", "competitive", nullptr};
 const char* const N_STYLE[] = {"Custom", "Casual", "Competitive", nullptr};
 void style_apply(const char* v);
 const char* style_now();
+const char* const V_MEM[] = {"0", "1", "2", "3", nullptr}; const char* const N_MEM[] = {"This match only", "A little", "Normal", "Strong", nullptr};
 #define SEAT(k, s, n) {k, "Bots", s, n, "The rank of this one seat, whatever the team's is.", "", V_SEAT, N_SEAT, 0, 0, 0, 0, nullptr, nullptr, nullptr, nullptr}
+const char* const V_SS[] = {"auto", "1", "1.25", "1.5", "2", nullptr}; const char* const N_SS[] = {"Automatic (1.5 x in menus)", "Off (the window's resolution)", "1.25 x", "1.5 x", "2 x (best)", nullptr};
+const char* const V_MS[] = {"1", "2", "4", "8", nullptr}; const char* const N_MS[] = {"The game's own", "2 samples", "4 samples", "8 samples (best)", nullptr};
+extern "C" void renderer_set_msaa(const char* v);
+void ms_apply(const char* v) { renderer_set_msaa(v); }
+extern "C" void renderer_set_supersample(const char* v);
+void ss_apply(const char* v) { renderer_set_supersample(v); }
 const pc_setting k_rows[] = {
+    {"graphics.supersample", "Graphics", "Rendering", "Supersampling", "Draws the whole picture larger than the window and shrinks it: smooth edges on Pokemon, trainers and the map, and steadier fine detail. "
+     "Automatic: in the menus only, so matches keep their speed. 2 x is four times the pixels and needs a strong graphics card.", "auto", V_SS, N_SS, 0, 0, 0, 0, "TOTK_SUPERSAMPLE", nullptr, ss_apply, nullptr},
+    {"graphics.msaa", "Graphics", "Rendering", "Edge smoothing", "How finely the edges of Pokemon, trainers and the map are drawn, in matches too (the game itself smooths only its lobby). Fully applied at the next start.",
+     "4", V_MS, N_MS, 0, 0, 0, 0, "TOTK_MSAA_MIN", nullptr, ms_apply, nullptr},
     {"ai.style", "Bots", "Teams", "Match style", "Casual: bots may be a rank above or below their team's and the game's own help keeps "
      "matches close, as in its casual matches. Competitive: every bot plays exactly its rank with normal numbers, nothing "
      "evens the score. Custom: the rows below as you set them. From the next match.", "competitive", V_STYLE, N_STYLE, 0, 0, 0, 0, nullptr,
@@ -44,6 +55,10 @@ const pc_setting k_rows[] = {
     {"ai.mixed", "Bots", "Teams", "Mixed teams", "Each bot may be one rank above or below its team's, as in real matches.", "0", V_OFF, N_OFF, 0, 0, 0, 0, nullptr, nullptr, nullptr, nullptr},
     {"ai.learning", "Bots", "Teams", "Bots get to know you", "Veteran bots and above remember your favourite Pokemon and pick against it. Kept in a small text file on this PC only; "
      "not used while friends play with you.", "1", V_ON, N_ON, 0, 0, 0, 0, nullptr, nullptr, nullptr, nullptr},
+#ifdef UNITE_ADAPT_ROW   // (plays 19-25 are off until they are measured: the row would change nothing)
+    {"ai.memory", "Bots", "Teams", "How much earlier matches count", "What the bots know about you at the start of a match. This match only: they start from nothing every time. Strong: your earlier matches weigh as much as "
+     "seven and a half minutes of watching you. Needs the row above. From the next match.", "2", V_MEM, N_MEM, 0, 0, 0, 0, nullptr, nullptr, nullptr, nullptr},
+#endif
     {"ai.assist", "Bots", "Teams", "The game's hidden help for bots", "The game secretly strengthens or weakens its bots by the score and by a level deficit, to keep matches close. Off: every bot plays with normal "
      "numbers and ranks differ only in what they do. Always off with friends. From the next match.", "0", V_OFF, N_OFF, 0, 0, 0, 0, nullptr, nullptr, nullptr, nullptr},
     {"ai.teamplays", "Bots", "Teams", "Team plays", "Veteran bots and above act as a team: they meet at the final objective before it appears, win the fight there first, and help teammates who are outnumbered. "
@@ -175,5 +190,6 @@ bool unite_hidden(const char* key) {
         "controls.ability.rotate_speed", "controls.stick_camera_speed", "controls.gameplay", "graphics.dlss_trails", "launcher.auto_update", "game.save_backups"}; for (auto k : K) if (!strcmp(k, key)) return true; return false;
 }
 bool pc_settings_learning() { char b[8]; return !pc_settings_copy("ai.learning", b, sizeof b) || b[0] != '0'; }
+int pc_settings_memory() { char b[8]; return pc_settings_copy("ai.memory", b, sizeof b) ? atoi(b) : 2; }
 bool pc_settings_plays() { char b[8]; return pc_settings_copy("ai.teamplays", b, sizeof b) && b[0] == '1'; }
 bool pc_settings_assist() { char b[8]; return pc_settings_copy("ai.assist", b, sizeof b) && b[0] == '1'; }

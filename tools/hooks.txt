@@ -42,3 +42,5 @@
 6ea27a0 Text.get_preferredWidth
 6ea2930 Text.get_preferredHeight
 6ea18b0 Text.GetGenerationSettings
+300b470 MobaBattleSceneCtrl.OnEnterRenderSettings (edge smoothing stays on in matches)
+300c450 MobaBattleSceneCtrl.OnExitRenderSettings

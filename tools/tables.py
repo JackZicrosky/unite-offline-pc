@@ -5,10 +5,11 @@ from pathlib import Path
 S=Path(_P.R+'server/src'); O=Path(_P.S+'src/SpiritUnite.Core/Databin/Tables')
 sys.path.insert(0,str(S/'tools')); import convert_databins as c
 M={m[1]:{int(f[4]):(f[3],f[2].replace('SpiritUnite.',''),bool(f[1])) for f in re.finditer(r'^\s*(repeated )?(?:optional )?([\w.]+) (\w+) = (\d+)',m[2],re.M)} for m in re.finditer(r'^message (\w+) \{([^}]*)',open(S/c.DEFAULT_PROTO,encoding='utf8').read(),re.M)}; M.update({m:{int(n):f for n,f in v.items()} for m,v in json.load(open(_P.R+'tools/table-fields.json')).items()}); nz=lambda n:n.replace('_','').lower()
+OTHER={m:{'StartTime':'RewardStartTime','EndTime':'RewardFinishTime'} for m in('pbReward_Pool','pbBadgeReward_Pool')}   # fields 1.26 renamed: {message: {1.26 name: 1.17.2 name}}
 def remap(msg,f):
     b={nz(v[0]):(i,v) for i,v in M.get(msg,{}).items()}; r={}; lost=[]
     for n,x in f.items():
-        g=b.get(nz(x.name))
+        g=b.get(nz(x.name)) or b.get(nz(OTHER.get(msg,{}).get(x.name,'')))
         if not g: lost.append(x.name); continue
         r[g[0]]=c.Field(x.name,x.type if g[1][1] not in('int32','int64','string','uint32','uint64') else g[1][1] if (g[1][1]=='string')!=(x.type=='string') else x.type,x.repeated or g[1][2])
     if lost: print('  ',msg,'has no',lost)

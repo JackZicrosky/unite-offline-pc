@@ -18,6 +18,20 @@ from pathlib import Path
 from PIL import Image
 
 
+def resize_channels(im, size):
+    # each channel on its own: Pillow resizes RGBA with the colour multiplied by the alpha, which leaves black where alpha is 0. A menu
+    # picture does not show it, but 3D models keep other data in the alpha channel and were drawn black (the Regi Pokemon)
+    return Image.merge(im.mode, [c.resize(size, Image.LANCZOS) for c in im.split()])
+
+
+def keep_hidden_colour(big, small):   # the original's colour where its alpha is (nearly) 0; the upscale's elsewhere
+    plain = resize_channels(small.convert('RGBA'), big.size)
+    w = plain.getchannel('A').point([min(255, max(0, (v - 8) * 255 // 56)) for v in range(256)])
+    out = Image.composite(big.convert('RGB'), plain.convert('RGB'), w)
+    out.putalpha(big.getchannel('A'))
+    return out
+
+
 def is_mask(im):
     rgb = im.convert('RGB').resize((64, 64))
     r, g, b = rgb.split()
@@ -99,7 +113,8 @@ def main():
             big.putalpha(alpha)
             if colour_wrong(big, im):   # (Real-ESRGAN can return black or noise, e.g. while a game uses the GPU)
                 print('upscale went wrong, plain resize instead:', f.name); bad += 1
-                big = im.resize((w, h), Image.LANCZOS)
+                big = resize_channels(im, (w, h))
+            big = keep_hidden_colour(big, im)
             big.save(rep / f.name)   # (uncompressed 32-bit TGA)
             done += 1
         print(f'{done} replacements written to {rep} ({bad} by plain resize)' + (f' (Real-ESRGAN exit {r.returncode})' if r.returncode else ''))

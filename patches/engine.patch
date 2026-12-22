@@ -2022,7 +2022,77 @@ diff --git a/runtime/nvn/vulkan/textures.c b/runtime/nvn/vulkan/textures.c
  static bool astc_decode_par_src(const uint8_t *src, bool linear, uint64_t stride, uint32_t wb, uint32_t hb, uint32_t bh_log2,
                                  uint32_t bd_log2, uint32_t w, uint32_t h, uint32_t bw, uint32_t bh, bool srgb, uint8_t *out);
  #include "../shim/las.h"  // TotK: was ../renderer.h
-@@ -588,6 +594,7 @@ void renderer_texture_promote_kind(NvnTexture *t, int kind) {
+@@ -303,6 +309,32 @@ uint64_t renderer_present_count(void);
+ // canvas targets remade between two frames with their contents (tex_live_check), the upscale program in the form a start would
+ // give it (exec.c knobs).
+ static float g_out_s = 1;
++// UNITE: supersampling (graphics.supersample, TOTK_SUPERSAMPLE 1 .. 3): the scene and the canvas are drawn this many times larger than the
++// window in each direction and averaged down at the present, as Citra's internal resolution does. And its multisampled 1920x1080 scene
++// targets follow the canvas (LARECOMP_MSAA_SCALE=0: at the game's size, stretched afterwards), with at least TOTK_MSAA_MIN samples.
++static volatile long g_ss_milli = -1;   // (0: auto, 1.5 outside matches and 1 in them)
++static volatile int g_in_match;
++float renderer_supersample(void) {
++    if (g_ss_milli < 0) { const char *e = getenv("TOTK_SUPERSAMPLE"); double v = e && *e ? atof(e) : 0; g_ss_milli = v >= 1.0 && v <= 3.0 ? lround(v * 1000) : 0; }
++    if (!g_ss_milli) return g_in_match ? 1.0f : 1.5f;
++    return g_ss_milli / 1000.0f;
++}
++static bool msaa_scale(void) { static int on = -1; if (on < 0) { const char *e = getenv("LARECOMP_MSAA_SCALE"); on = !(e && *e == '0'); } return on; }
++static volatile int g_msaa_min = -1;
++void renderer_set_msaa(const char *v) { const int n = v && *v ? atoi(v) : 4; if (n == 1 || n == 2 || n == 4 || n == 8) g_msaa_min = -n - 1; }   // (targets made from now on)
++static uint32_t msaa_min(void);
++int renderer_msaa_wanted(void) { return (int)msaa_min(); }
++static uint32_t msaa_min(void) {
++    int n = g_msaa_min;
++    if (n > 0) return (uint32_t)n;
++    const int want = -n - 1;
++    n = -1;
++    if (n < 0) { const char *e = getenv("TOTK_MSAA_MIN"); int v = want > 0 ? want : e && *e ? atoi(e) : 4; n = v == 2 || v == 4 || v == 8 ? v : 1;
++        const VkSampleCountFlags ok = g_vk.props.limits.framebufferColorSampleCounts & g_vk.props.limits.framebufferDepthSampleCounts & g_vk.props.limits.framebufferStencilSampleCounts;
++        while (n > 1 && !(ok & (VkSampleCountFlags)n)) n >>= 1; }
++    g_msaa_min = n;
++    return (uint32_t)n;
++}
+ static int g_out_on = -1;   // TOTK_OUT_SCALE, then the live row (render thread)
+ static int out_scale_on(void) {
+     // (on by default again since #62's CPU-filled canvas textures are kept at the game's size, cpu1x_demote: off, the
+@@ -329,11 +361,11 @@ static void out_scale_decide(void) {
+             w = (int)e.width, h = (int)e.height, how = "the swapchain: the start's window mode not applied after 3 s";
+         }
+         double vh = w * 9.0 / 16.0 < h ? w * 9.0 / 16.0 : h;
+-        a = vh > 1080.5;
++        a = vh * renderer_supersample() > 1080.5;
+         off = "off, the picture is 1080 lines or less";
+         // the scale too, once (device.c's viewport height / 1080 at the time): a canvas made while the window still had
+         // its windowed size would otherwise disagree with the scale its draws get later
+-        if (a) g_out_s = (float)(vh / 1080.0 > 4.0 ? 4.0 : vh / 1080.0);
++        if (a) { const double q = vh / 1080.0 * renderer_supersample(); g_out_s = (float)(q > 4.0 ? 4.0 : q); }
+     }
+     __atomic_store_n(&g_out_state, a ? 2 : 1, __ATOMIC_RELEASE);
+     LOG("[tex] output canvas at the window's resolution (TOTK_OUT_SCALE): %s (%s %dx%d, x%.3f; decided in %.1f ms)\n",
+@@ -366,11 +398,22 @@ static float shadow_vram_cap(float s);
+ // (exec.c, the drawing thread's knobs: the decision if made, never waiting for it: off until then)
+ int renderer_out_scale_peek(void) { return __atomic_load_n(&g_out_state, __ATOMIC_ACQUIRE) == 2; }
+ void renderer_tex_remake(void) { __atomic_store_n(&g_tex_bump, 1, __ATOMIC_RELEASE); }
++void renderer_set_supersample(const char *v) {
++    const double s = v && *v ? atof(v) : 0;
++    g_ss_milli = s >= 1.0 && s <= 3.0 ? lround(s * 1000) : 0;
++    __atomic_store_n(&g_out_req, out_scale_on() ? 1 : 0, __ATOMIC_RELEASE);
++}
++void renderer_set_in_match(int on) {   // unite_hooks.cpp: a match's scene starts / ends (behind its loading screen)
++    if (g_in_match == !!on) return;
++    g_in_match = !!on;
++    if (!g_ss_milli) __atomic_store_n(&g_out_req, out_scale_on() ? 1 : 0, __ATOMIC_RELEASE);
++}
+ void renderer_set_native_ui(int on) { __atomic_store_n(&g_out_req, on ? 1 : 0, __ATOMIC_RELEASE); }
+ // device.c, every present (render thread): the decision by the first one at the latest; then the live row's change,
+ // decided as out_scale_decide does at a start, in this window (s: its 16:9 picture height / 1080, clamped to 1 .. 4)
+ void renderer_set_out_scale(float s) {
+     const int was = renderer_out_scale_active();
++    s *= renderer_supersample();
+     const int req = __atomic_exchange_n(&g_out_req, -1, __ATOMIC_ACQ_REL);
+     if (req >= 0) {
+         out_scale_on();
+@@ -588,6 +631,7 @@ void renderer_texture_promote_kind(NvnTexture *t, int kind) {
  void renderer_texture_promote(NvnTexture *t) { renderer_texture_promote_kind(t, 1); }
  static void destroy_image(TexBackend *b);
  static void create_image(NvnTexture *t, TexBackend *b);
@@ -2030,7 +2100,24 @@ diff --git a/runtime/nvn/vulkan/textures.c b/runtime/nvn/vulkan/textures.c
  // A remade image's old contents, scaled into the new one by a blit on cb (filtered colour, nearest depth / integer):
  // rescale_image's, and a promoted target's (since P1.4 promoted in the pass that first meets its scaled partner, it may
  // load there what it rendered unscaled earlier in the frame). Images a blit cannot carry (multisampled, block-compressed
-@@ -1123,12 +1130,14 @@ static void create_image_(NvnTexture *t, TexBackend *b) {
+@@ -812,7 +856,7 @@ static int tex_scale_kind(const NvnTexture *t) {
+     if (no_scale) return 0;
+     // (every 1920x1080 2D target, compressible or not, colour or depth: the inventory draws 6 targets at once, a compressible
+     // one at the scene's scale next to the canvas's -> only the top-left 2/3 drawn)
+-    if (t->samples <= 1 && t->target == 1 && t->width == 1920 && t->height == 1080 && renderer_out_scale_active()) {
++    if ((t->target == 1 && t->samples <= 1 || (t->target == 1 || t->target == 5) && t->samples > 1 && msaa_scale()) && t->width == 1920 && t->height == 1080 && renderer_out_scale_active()) {
+         if (tex_cpu1x(t)) return 0;   // (filled from the CPU: at the game's size, cpu1x_demote)
+         static int nlog;
+         if (nlog++ < 8) LOG("[tex] output canvas scale: addr %llx f%#x flags %#x\n", (unsigned long long)t->addr, t->format, t->flags);
+@@ -1078,6 +1122,7 @@ static void create_image_(NvnTexture *t, TexBackend *b) {
+     }
+     uint32_t samples = t->samples > 1 ? t->samples : 1;
+     if (samples > 1) levels = 1;
++    if (samples > 1 && samples < msaa_min()) samples = msaa_min();
+     VkFormat vf = mf.vf;
+     VkFormatFeatureFlags need = VK_FORMAT_FEATURE_SAMPLED_IMAGE_BIT | VK_FORMAT_FEATURE_TRANSFER_DST_BIT;
+     b->astc_bw = b->astc_bh = 0;
+@@ -1123,12 +1168,14 @@ static void create_image_(NvnTexture *t, TexBackend *b) {
              // terrain's NrmTrs) at 24.5-34 dB, masks; BC3's colour block bends normals, so those stay RGBA8)
              if (astc_bc3_on() && b->astc_srgb && (uint64_t)t->width * t->height >= 256 * 256)
                  vf = b->astc_srgb ? VK_FORMAT_BC3_SRGB_BLOCK : VK_FORMAT_BC3_UNORM_BLOCK;
@@ -2045,7 +2132,7 @@ diff --git a/runtime/nvn/vulkan/textures.c b/runtime/nvn/vulkan/textures.c
      if (depthfmt && dac_listed(t) && dac_colour(vf) &&   // (a depth-format texture this storage renders colour into: below)
          format_supports(dac_colour(vf), VK_FORMAT_FEATURE_SAMPLED_IMAGE_BIT | VK_FORMAT_FEATURE_TRANSFER_DST_BIT | VK_FORMAT_FEATURE_COLOR_ATTACHMENT_BIT))
          vf = dac_colour(vf), depthfmt = false;
-@@ -1176,6 +1185,7 @@ static void create_image_(NvnTexture *t, TexBackend *b) {
+@@ -1176,6 +1223,7 @@ static void create_image_(NvnTexture *t, TexBackend *b) {
      vma_shim_tag = 0;
      vma_shim_cold = 0;
      b->format = vf;
@@ -2053,7 +2140,7 @@ diff --git a/runtime/nvn/vulkan/textures.c b/runtime/nvn/vulkan/textures.c
      b->astc_bc3 = b->astc_bw && (vf == VK_FORMAT_BC3_UNORM_BLOCK || vf == VK_FORMAT_BC3_SRGB_BLOCK);   // (not after the RGBA8 fallback)
      b->usage = ci.usage;
      b->cflags = ci.flags;
-@@ -1711,7 +1721,7 @@ void vk_recycle_recheck_line(void) {
+@@ -1711,7 +1759,7 @@ void vk_recycle_recheck_line(void) {
  }
  // (an image the recheck may act on when GPU-owned: unscaled colour; render-resolution targets and depth never take guest bytes)
  static bool rc_own_kind(const TexBackend *b) { return b->aspect == VK_IMAGE_ASPECT_COLOR_BIT && !b->scalable; }
@@ -2062,7 +2149,7 @@ diff --git a/runtime/nvn/vulkan/textures.c b/runtime/nvn/vulkan/textures.c
  // Pool byte cap. A fixed 512 MB could not hold what aiming the bow makes, each aim added ~1.6-2.1 GB of render targets in
  // 44-172 new images (rendered 1163 -> 3309 MB at the 4th aim, 172 images created), the game finalized them minutes later,
  // the pool kept 512 MB of them, and the next aim created them all again (104 / 59 ms aim frames). With room under the VRAM
-@@ -3336,7 +3346,7 @@ static VkPipeline ag_pipe;
+@@ -3336,7 +3384,7 @@ static VkPipeline ag_pipe;
  static VkPipelineLayout ag_layout;
  static VkDescriptorSetLayout ag_dsl;
  static VkDescriptorPool ag_pool;
@@ -2071,7 +2158,7 @@ diff --git a/runtime/nvn/vulkan/textures.c b/runtime/nvn/vulkan/textures.c
  static int ag_nsets;
  typedef struct { uint32_t src_off, dst_off, width, height, bw, bh, srgb, linear, stride, wb, hb, bh_log2, bd_log2; } AgPush;
  typedef struct { VkBuffer buf; VkBufferImageCopy rg; int chk; uint32_t w, h; uint64_t bc_off; } AgCopy;
-@@ -3386,7 +3396,8 @@ static bool ag_on(void) {
+@@ -3386,7 +3434,8 @@ static bool ag_on(void) {
      VK_CHECK(vk_engine_compute_pipeline("texture decode ag", &ci, &ag_pipe));
      vkDestroyShaderModule(g_vk.dev, m, NULL);
      VkDescriptorPoolSize ps = {VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 2 * 256};
@@ -2081,7 +2168,7 @@ diff --git a/runtime/nvn/vulkan/textures.c b/runtime/nvn/vulkan/textures.c
      VK_CHECK(vkCreateDescriptorPool(g_vk.dev, &dp, NULL, &ag_pool));
      VkBufferCreateInfo sb = {.sType = VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO, .size = AG_SCR,
                               .usage = VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_TRANSFER_SRC_BIT};
-@@ -3397,6 +3408,21 @@ static bool ag_on(void) {
+@@ -3397,6 +3446,21 @@ static bool ag_on(void) {
      return true;
  }
  
@@ -2103,7 +2190,7 @@ diff --git a/runtime/nvn/vulkan/textures.c b/runtime/nvn/vulkan/textures.c
  // The set binding two staging chunks whole (levels address them by offset, in the push constants).
  static VkDescriptorSet ag_set(VkBuffer src, VkBuffer dst) {
      for (int i = 0; i < ag_nsets; i++)
-@@ -3496,6 +3522,7 @@ static VkBufferImageCopy bc_region(VkDeviceSize off, uint32_t w, uint32_t h, VkE
+@@ -3496,6 +3560,7 @@ static VkBufferImageCopy bc_region(VkDeviceSize off, uint32_t w, uint32_t h, VkE
  static bool ag_level(VkCommandBuffer cb, AgBatch *bt, const uint8_t *src, bool linear, uint32_t stride, const LevelLayout *l,
                       const TexBackend *b, uint32_t lv, uint32_t layer) {
      uint32_t nblk = l->wb * l->hb;
@@ -2111,7 +2198,7 @@ diff --git a/runtime/nvn/vulkan/textures.c b/runtime/nvn/vulkan/textures.c
      if (l->block_depth_log2 || (linear && (stride & 3)) || (nblk + 63) / 64 > 65535) return false;
      uint32_t rows = 8u << l->block_height_log2;  // block-linear: whole GOB blocks, rows of (wb * 16 + 63) / 64 GOBs
      uint64_t n = linear ? (uint64_t)(l->hb - 1) * stride + l->wb * 16 : (uint64_t)((l->wb * 16 + 63) / 64) * 64 * ((l->hb + rows - 1) / rows * rows);
-@@ -3777,6 +3804,8 @@ static void upload_texture(NvnTexture *t, TexBackend *b) {
+@@ -3777,6 +3842,8 @@ static void upload_texture(NvnTexture *t, TexBackend *b) {
              up_ns_alloc / 1e6, up_ns_decode / 1e6, (dt - hash_ns - up_ns_alloc - up_ns_decode) / 1e6);
      }
  }
@@ -2120,7 +2207,7 @@ diff --git a/runtime/nvn/vulkan/textures.c b/runtime/nvn/vulkan/textures.c
  static void upload_texture_(NvnTexture *t, TexBackend *b) {
      if (ag_mode < 0) ag_on();   // (LARECOMP_ASTC_GPU: its shader compiles at the first upload, during boot, not in the world)
      if (!t->addr || t->target == 10) return;
-@@ -3987,8 +4016,22 @@ static void upload_texture_(NvnTexture *t, TexBackend *b) {
+@@ -3987,8 +4054,22 @@ static void upload_texture_(NvnTexture *t, TexBackend *b) {
          FILE *f = fopen(path, "wb");
          if (f) { fwrite(mem, 1, total, f); fclose(f); LOG("[texw]   raw bytes -> %s\n", path); }
      }
@@ -2143,7 +2230,7 @@ diff --git a/runtime/nvn/vulkan/textures.c b/runtime/nvn/vulkan/textures.c
      uint64_t uc0 = __rdtsc();
      bool inl;
      VkCommandBuffer cb = up_cmd(b, &inl);
-@@ -4004,6 +4047,21 @@ static void upload_texture_(NvnTexture *t, TexBackend *b) {
+@@ -4004,6 +4085,21 @@ static void upload_texture_(NvnTexture *t, TexBackend *b) {
              LevelLayout l = tegra_level(&t->layout, lv);
              if (b->astc_bw) {  // blocks -> linear block rows -> RGBA8 texels
                  const uint8_t *src = (const uint8_t *)(uintptr_t)t->addr + layer * layer_size + l.offset;
@@ -2165,7 +2252,7 @@ diff --git a/runtime/nvn/vulkan/textures.c b/runtime/nvn/vulkan/textures.c
                  if (!(b->tp > 0 && layer == 0)) {   // (texpatch works on the level copy: those keep the path below)
                      if (ag_on() && ag_level(cb, &agb, src, linear, t->stride, &l, b, lv, layer)) continue;
                      uint64_t ua0 = SDL_GetTicksNS();
-@@ -4978,7 +5036,7 @@ VkImageView vk_view(NvnTexture *t, const NvnTextureView *v, bool has_view, bool
+@@ -4978,7 +5074,7 @@ VkImageView vk_view(NvnTexture *t, const NvnTextureView *v, bool has_view, bool
              // decoded ASTC (an RGBA8 image, or BC3 with compact textures; mutable): an sRGB / UNORM view of it keeps that
              // reading of the texels
              bool vs = v->format >= 0x87;
@@ -2174,7 +2261,7 @@ diff --git a/runtime/nvn/vulkan/textures.c b/runtime/nvn/vulkan/textures.c
                  fmt = b->astc_bc3 ? (vs ? VK_FORMAT_BC3_SRGB_BLOCK : VK_FORMAT_BC3_UNORM_BLOCK) : vs ? VK_FORMAT_R8G8B8A8_SRGB : VK_FORMAT_R8G8B8A8_UNORM;
              static uint32_t seen[32];
              static int nseen;
-@@ -5227,16 +5285,12 @@ static VkCompareOp compare_op(uint32_t f) {
+@@ -5227,16 +5323,12 @@ static VkCompareOp compare_op(uint32_t f) {
  // holds the job (the job is static and reused). astc_decode_block keeps no state between calls, so blocks decode
  // independently.
  #define ASTC_PAR_MIN 4096
@@ -2191,7 +2278,7 @@ diff --git a/runtime/nvn/vulkan/textures.c b/runtime/nvn/vulkan/textures.c
  #define TEXH_CHUNK_LOG2 20
  static bool tex_par_check(void);
  static void tex_par_check_note(const char *what, bool same);
-@@ -5272,7 +5326,8 @@ static void astc_run_chunks(const AstcJob *j) {
+@@ -5272,7 +5364,8 @@ static void astc_run_chunks(const AstcJob *j) {
              else tegra_deswizzle_rows(j->src, aq_tl, j->bx, j->by, 16, j->bh_log2, j->bd_log2, j0, j1);
              // (astc_decode_ldr_rows indexes blocks from row 0: a base whose row j0 is the chunk's first row)
              astc_decode_ldr_rows(aq_tl - (ptrdiff_t)j0 * j->bx * 16, j->w, j->h, j->bw, j->bh, j->srgb, j->out, j0, j1);
@@ -2201,6 +2288,19 @@ diff --git a/runtime/nvn/vulkan/textures.c b/runtime/nvn/vulkan/textures.c
          atomic_fetch_add(&aq_done, 1);
      }
  }
+diff --git a/runtime/nvn/vulkan/totk_hooks.c b/runtime/nvn/vulkan/totk_hooks.c
+--- a/runtime/nvn/vulkan/totk_hooks.c
++++ b/runtime/nvn/vulkan/totk_hooks.c
+@@ -90,7 +90,8 @@ static double res_scale(double dw, double dh) {
+         unsigned w, h;
+         output_scene_size(&w, &h);
+         const double r = vk_ngx_auto_ratio();
+-        double a = (dw / w < dh / h ? dw / w : dh / h) / r;
++        extern float renderer_supersample(void);
++        double a = (dw / w < dh / h ? dw / w : dh / h) / r * renderer_supersample();
+         if (renderer_auto_scale_small()) {
+             static int told;
+             if (!told++) pc_settings_auto_scale_small();
 diff --git a/runtime/nvn/vulkan/vk.h b/runtime/nvn/vulkan/vk.h
 --- a/runtime/nvn/vulkan/vk.h
 +++ b/runtime/nvn/vulkan/vk.h
