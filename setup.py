@@ -58,6 +58,7 @@ def server():
     if not os.path.exists(SV + 'dotnet/dotnet.exe'): zipfile.ZipFile(SV + 'dl/dotnet.zip').extractall(SV + 'dotnet')
     if not os.path.exists(SV + 'mariadb/bin'): zipfile.ZipFile(SV + 'dl/mariadb.zip').extractall(SV); os.rename(SV + 'mariadb-11.8.10-winx64', SV + 'mariadb')
     py('romfs', 'get', 'global-metadata', I); shutil.copy(I + 'Data/Managed/Metadata/global-metadata.dat', I); py('il2cpp'); py('romfs', 'get', r'Main/6e839316\.zip$', H + 'probe/x'); py('databin', H + 'probe/tables'); py('tables')
+    py('remove_pokemon', 'game', H + 'probe/x/Data/StreamingAssets/Main/6e839316.zip', G + 'run/overlay'); py('remove_pokemon', 'files', G + 'romfs.bin', SV + 'work/resources/images')      # no Duraludon in this one
     core = SV + 'src/src/SpiritUnite.Core/'; os.makedirs(SV + 'work', exist_ok=True); conf = core + 'appsettings.json'
     if not os.path.exists(conf):
         pw = secrets.token_hex(16); c = json.load(open(core + 'appsettings.example.json', encoding='utf-8-sig')); c['Database']['ConnectionString'] = f'Server=127.0.0.1;Port=33071;Database=spiritunite;User ID=root;Password={pw}'

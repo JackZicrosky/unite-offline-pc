@@ -7,7 +7,6 @@
 S = 77 Galarian Rapidash, 892 Urshifu, 255 Blaziken, 113 Blissey, 764 Comfey, 491 Darkrai, 280 Gardevoir, 250 Ho-Oh, 9150 Mewtwo Y, 778 Mimikyu, 54 Psyduck, 79 Slowbro
 A = 37 Alolan Ninetales, 936 Armarouge, 7 Blastoise, 794 Buzzwole, 609 Chandelure, 35 Clefable, 92 Gengar, 471 Glaceon, 656 Greninja, 129 Gyarados, 653 Delphox, 557 Crustle, 196 Espeon, 131 Lapras, 720 Hoopa, 470 Leafeon, 150 Mewtwo X, 700 Sylveon, 957 Tinkaton, 708 Trevenant, 197 Umbreon, 25 Pikachu, 763 Tsareena, 123 Scizor, 1008 Miraidon, 1 Venusaur, 888 Zacian, 570 Zoroark
 C = 183 Azumarill, 443 Garchomp, 820 Greedent, 122 Mr. Mime, 845 Cramorant
-D = 884 Duraludon
 # (everything else counts as B)
 
 # Answers to what the other team is known to play (draft picks everyone can see, or your favourites from earlier matches).
@@ -24,7 +23,7 @@ Supporter = Speedster, Attacker
 #   carry  = deals the damage and needs others to keep it alive     heal   = heals or shields allies
 #   peel   = keeps divers off an ally (stuns, walls, pushes)          engage = starts fights, holds the front
 #   dive   = goes in after the enemy's back line
-tag.carry = 1 Venusaur, 25 Pikachu, 37 Alolan Ninetales, 280 Gardevoir, 656 Greninja, 700 Sylveon, 724 Decidueye, 813 Cinderace, 845 Cramorant, 884 Duraludon, 196 Espeon, 653 Delphox, 471 Glaceon, 151 Mew, 885 Dragapult, 609 Chandelure, 816 Inteleon, 9150 Mewtwo Y, 1008 Miraidon, 936 Armarouge
+tag.carry = 1 Venusaur, 25 Pikachu, 37 Alolan Ninetales, 280 Gardevoir, 656 Greninja, 700 Sylveon, 724 Decidueye, 813 Cinderace, 845 Cramorant, 196 Espeon, 653 Delphox, 471 Glaceon, 151 Mew, 885 Dragapult, 609 Chandelure, 816 Inteleon, 9150 Mewtwo Y, 1008 Miraidon, 936 Armarouge
 tag.heal = 113 Blissey, 829 Eldegoss, 35 Clefable, 39 Wigglytuff, 764 Comfey, 720 Hoopa, 700 Sylveon, 197 Umbreon, 250 Ho-Oh
 tag.peel = 54 Psyduck, 122 Mr. Mime, 302 Sableye, 79 Slowbro, 39 Wigglytuff, 37 Alolan Ninetales, 720 Hoopa, 131 Lapras, 557 Crustle, 197 Umbreon, 706 Goodra, 7 Blastoise
 tag.engage = 143 Snorlax, 557 Crustle, 131 Lapras, 708 Trevenant, 220 Mamoswine, 246 Tyranitar, 7 Blastoise, 79 Slowbro, 250 Ho-Oh, 820 Greedent, 147 Dragonite, 129 Gyarados, 870 Falinks, 374 Metagross, 122 Mr. Mime, 54 Psyduck

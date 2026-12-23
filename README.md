@@ -1,7 +1,7 @@
 # Pokémon UNITE on PC, after the servers close
 
 The official servers close on **23 March 2027**. This project turns your own dump of the Switch version (**1.17.2**) into a native Windows program, without an emulator, and gives it
-a game server on your own PC. You play against bots or with friends on your network, with every Pokémon, item and outfit open.
+a game server on your own PC. You play against bots or with friends on your network, with every Pokémon, item and outfit open, except Duraludon, which this project leaves out on purpose.
 
 **There is no game in here.** You need your own dump; everything is built from it on your PC. See [LEGAL.md](LEGAL.md). Please do not ask for, or share, game files or finished builds.
 
@@ -46,6 +46,8 @@ Then start `Pokémon Unite.exe`. The first start makes a trainer; your save is i
 
 ## Good to know
 
+- **No Duraludon:** `setup.py server` takes it out of the server's and the game's tables, with its holowear, shop entries and rewards, and empties its model files
+  (`tools/remove_pokemon.py`). The server does not start with tables that still have it, and removes it from saves.
 - **Friends:** [docs/LAN.md](docs/LAN.md). **Bots:** [docs/AI.md](docs/AI.md).
 - **App icon:** put `.ico` files into a folder `icons`, choose one in F10 > Game. The game's official icons are not included here.
 - **Event days:** `events.txt` lists dates for F10 > Events; add your own.

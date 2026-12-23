@@ -1,7 +1,31 @@
 diff --git a/src/SpiritUnite.Core/Server.cs b/src/SpiritUnite.Core/Server.cs
 --- a/src/SpiritUnite.Core/Server.cs
 +++ b/src/SpiritUnite.Core/Server.cs
-@@ -316,7 +316,7 @@ public static class Server
+@@ -4,6 +4,7 @@ using Microsoft.AspNetCore.Hosting;
+ using Microsoft.Extensions.Configuration;
+ using Microsoft.Extensions.DependencyInjection;
+ using Microsoft.Extensions.Hosting;
++using Microsoft.Extensions.Logging;
+ using Microsoft.Extensions.Options;
+ using Serilog;
+ using Serilog.Events;
+@@ -96,6 +97,7 @@ public static class Server
+ 
+         var app = builder.Build();
+         HttpServer.Map(app);
++        await RemovedPokemon.CleanSavesAsync(app.Services.GetRequiredService<LinqToDB.DataOptions>(), app.Services.GetRequiredService<ILoggerFactory>().CreateLogger(nameof(RemovedPokemon)));
+         await app.RunAsync();
+     }
+ 
+@@ -306,6 +308,7 @@ public static class Server
+     private static void AddGameData(IHostApplicationBuilder builder)
+     {
+         var gameData = GameData.Load(Path.Combine(AppContext.BaseDirectory, GameData.DirectoryName));
++        RemovedPokemon.Check(gameData);
+         CoinID.UseResIDTypeMatch(gameData.ResIDTypeMatchBase.Rows);
+         builder.Services.AddSingleton(gameData);
+         builder.Services.AddSingleton(GameNames.Load(Path.Combine(AppContext.BaseDirectory, GameNames.FilePath)));
+@@ -316,7 +319,7 @@ public static class Server
      {
          builder.Services.AddSingleton<BackgroundOperations>();
          builder.Services.AddHostedService(services => services.GetRequiredService<BackgroundOperations>());
@@ -10,7 +34,7 @@ diff --git a/src/SpiritUnite.Core/Server.cs b/src/SpiritUnite.Core/Server.cs
          builder.Services.AddSingleton<LobbyRoles>();
          builder.Services.AddSingleton<RelayRoles>();
          builder.Services.AddSingleton<LwipTickets>();
-@@ -423,6 +423,7 @@ public static class Server
+@@ -423,6 +426,7 @@ public static class Server
          builder.Services.AddSingleton<AdminReports>();
          builder.Services.AddSingleton<AdminSquads>();
          builder.Services.AddSingleton<AdminGiveAll>();
@@ -18,7 +42,7 @@ diff --git a/src/SpiritUnite.Core/Server.cs b/src/SpiritUnite.Core/Server.cs
          builder.Services.AddSingleton<RoomManager>();
          builder.Services.AddSingleton<RoomInvites>();
          builder.Services.AddSingleton<MatchScheduler>();
-@@ -430,6 +431,7 @@ public static class Server
+@@ -430,6 +434,7 @@ public static class Server
          builder.Services.AddSingleton<SettleTeamPresence>();
          builder.Services.AddSingleton<RoomMicTips>();
          builder.Services.AddSingleton<ActivityRewardNotices>();
@@ -759,6 +783,17 @@ diff --git a/src/SpiritUnite.Core/Databin/GameData.cs b/src/SpiritUnite.Core/Dat
      public DatabinTable<pbTenGamesBPActivityReward> TenGamesBPActivityReward { get; }
      public DatabinTable<pbPredictionTime> PredictionTime { get; }
      public DatabinTable<pbGuildActivity_Task> GuildActivityTask { get; }
+diff --git a/src/SpiritUnite.Core/Databin/Names/en.json b/src/SpiritUnite.Core/Databin/Names/en.json
+--- a/src/SpiritUnite.Core/Databin/Names/en.json
++++ b/src/SpiritUnite.Core/Databin/Names/en.json
+@@ -85,7 +85,6 @@
+     "868": "Alcremie",
+     "870": "Falinks",
+     "877": "Morpeko",
+-    "884": "Duraludon",
+     "885": "Dragapult",
+     "888": "Zacian",
+     "892": "Urshifu",
 diff --git a/src/SpiritUnite.Core/Game/Activity/ActivityExchangeManager.cs b/src/SpiritUnite.Core/Game/Activity/ActivityExchangeManager.cs
 --- a/src/SpiritUnite.Core/Game/Activity/ActivityExchangeManager.cs
 +++ b/src/SpiritUnite.Core/Game/Activity/ActivityExchangeManager.cs
@@ -1239,6 +1274,35 @@ diff --git a/src/SpiritUnite.Core/Game/Energy/EnergyCenter.cs b/src/SpiritUnite.
              .ToArray();
          var started = pools.Where(pool => pool.Start <= nowSeconds).ToArray();
          if (started.Length == 0)
+diff --git a/src/SpiritUnite.Core/Game/FightHistory/FightHistoryManager.cs b/src/SpiritUnite.Core/Game/FightHistory/FightHistoryManager.cs
+--- a/src/SpiritUnite.Core/Game/FightHistory/FightHistoryManager.cs
++++ b/src/SpiritUnite.Core/Game/FightHistory/FightHistoryManager.cs
+@@ -1,6 +1,7 @@
+ using Google.Protobuf;
+ using SpiritUnite.Database.Models;
+ using SpiritUnite.Database.Repositories;
++using SpiritUnite.Databin;
+ using SpiritUnite.Game.Role;
+ using SpiritUnite.Packets.Messages;
+ 
+@@ -31,11 +32,13 @@ public sealed class FightHistoryManager(RoleInfoStore roles, FightHistoryReposit
+ 
+         var records = (await repository.ListAsync(query.QueryUid))
+             .GroupBy(stored => stored.MapSubMode)
+-            .SelectMany(subModeRecords => subModeRecords.Select((stored, fightRecordIndex) => new pbCOMDT_FIGHT_HISTORY_ONE_DATA
++            .SelectMany(subModeRecords => subModeRecords.Select((stored, fightRecordIndex) => (stored, fightRecordIndex)))
++            .Where(entry => !RemovedPokemon.IsIn(entry.stored.FightHistoryRecord))      // (the game cannot open those any more)
++            .Select(entry => new pbCOMDT_FIGHT_HISTORY_ONE_DATA
+             {
+-                FightHistoryRecord = pbCOMDT_FIGHT_HISTORY_RECORD.Parser.ParseFrom(stored.FightHistoryRecord),
+-                FightHistoryIndex = fightRecordIndex,
+-            }))
++                FightHistoryRecord = pbCOMDT_FIGHT_HISTORY_RECORD.Parser.ParseFrom(entry.stored.FightHistoryRecord),
++                FightHistoryIndex = entry.fightRecordIndex,
++            })
+             .Where(data => data.FightHistoryRecord.MapMode == query.MapMode)
+             .ToLookup(data => data.FightHistoryRecord.MapSubMode);
+         return [.. mapSubModes.Select(mapSubMode => new pbSCFightHistoryListRsp
 diff --git a/src/SpiritUnite.Core/Game/Login/LoginManager.cs b/src/SpiritUnite.Core/Game/Login/LoginManager.cs
 --- a/src/SpiritUnite.Core/Game/Login/LoginManager.cs
 +++ b/src/SpiritUnite.Core/Game/Login/LoginManager.cs
@@ -1570,6 +1634,18 @@ diff --git a/src/SpiritUnite.Core/Game/Tasks/BattleTasks.cs b/src/SpiritUnite.Co
                  ? new TaskProcessIncrement(
                      task.TaskID,
                      periodStart,
+diff --git a/src/SpiritUnite.Core/Game/Video/VideoHistoryManager.cs b/src/SpiritUnite.Core/Game/Video/VideoHistoryManager.cs
+--- a/src/SpiritUnite.Core/Game/Video/VideoHistoryManager.cs
++++ b/src/SpiritUnite.Core/Game/Video/VideoHistoryManager.cs
+@@ -178,7 +178,7 @@ public sealed partial class VideoHistoryManager(
+     {
+         VideoList =
+         {
+-            videos.Select(video => new pbCOMDT_VIDEO_HISTORY_ITEM
++            videos.Where(video => !RemovedPokemon.IsIn(video.FightHistoryRecord)).Select(video => new pbCOMDT_VIDEO_HISTORY_ITEM
+             {
+                 AbsId = video.AbsId,
+                 SaveTime = video.SaveTime,
 diff --git a/src/SpiritUnite.Core/Network/Gcp/GcpSession.cs b/src/SpiritUnite.Core/Network/Gcp/GcpSession.cs
 --- a/src/SpiritUnite.Core/Network/Gcp/GcpSession.cs
 +++ b/src/SpiritUnite.Core/Network/Gcp/GcpSession.cs

@@ -13,7 +13,7 @@ Every page opened from the lobby in a test game on December 22 and 23, 2026 (ver
 | Tournament | the list shows cups, and entering asks for a team first; creating a team and playing a cup were not tried |
 | Events, Featured tab | every entry opens. Neo Street's daily missions were an empty list before; they load and pay out |
 | Events, Daily tab | every entry opens. Weekly Log-In Bonus did not load before; it does, pays out and keeps its history. Assist Crash Course! has missions again (1.17.2 points it at a group with none, so it borrows an earlier run's); their payout was not tried |
-| Gallery | does nothing: the game opens an official web comic in a browser, which no local server has |
+| Gallery | does nothing in the game yet |
 | Links to the forums, X, YouTube and account linking | not pressed: they lead to outside sites |
 
 **Different from the official server:** Holiday Balls do not vanish at midnight, although the page says so.

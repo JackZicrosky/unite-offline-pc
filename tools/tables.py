@@ -74,3 +74,4 @@ def more_tables():      # Prize Machine ("ball lottery") and Weekly Log-In Bonus
     p.write_text(new,encoding='utf8',newline='\n'); print('crash course missions',t!=new or '17089' in t)
 sys.path.insert(0,_P.R+'tools'); more_tables(); done+=6
 print(done,'converted',kept,'kept from 1.26')
+import remove_pokemon; remove_pokemon.server(str(S/c.DEFAULT_OUTPUT).replace('\\','/')+'/',str((S/c.DEFAULT_OUTPUT).parent/'Names/en.json'))      # Duraludon is not in this game
