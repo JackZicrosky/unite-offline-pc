@@ -45,7 +45,17 @@ Great, Veteran and Ultra measured in 12 fair 4v4 matches (each pairing four time
 
 Against equal bots without it (Master, 4v4, both map sides equally) it won 30 of 40 fresh matches. The game's own bots in the same place won 7 of 20 played alongside and 18 of 40 before. Against all 60, the plays are worth 168 points a match (standard error 52), and the team took the final objective in 31 of 40 matches instead of 10 of 20. The rule for passing was fixed before the test.
 
-What did not help stays out: scoring at an undefended goal, defending, objectives as they come, fighting with the numbers, a last-two-minutes rush, a crew for the early objectives (-216 +- 95) and saving points before 8:00 (-137 +- 95). Earlier versions built from those won no more than they lost. Preparing for a known player's path and style is out too, because the tests cannot measure it.
+What did not help stays out: scoring at an undefended goal, defending, objectives as they come, fighting with the numbers, a last-two-minutes rush, a crew for the early objectives (-216 +- 95) and saving points before 8:00 (-137 +- 95). Earlier versions built from those won no more than they lost. Preparing for a known player's path is out too, because the tests cannot measure it.
+
+**Adapting to the player (tried, off).** The bots can recognise a player who fights a lot, farms, falls behind or gets caught alone, and answer it. Measured in December 2026 with one Master bot standing in for
+the player (fighter, farmer or objective player), rules for passing fixed before the first match:
+
+| | first 48 matches | 40 fresh matches | |
+|---|---|---|---|
+| the player's own team backs them up and joins them | -130 +- 76 points | not played | off |
+| the other team gangs up on them and guards the goal they head for | +99 +- 76 points | +66 +- 112 points, 12 wins of 20 with it and 12 of 20 without | off |
+
+The second needed 1.64 standard errors in the fresh matches and reached 0.6. It may help a little; 40 matches cannot show an effect that small. `UN_AI_SKIP` without 24 and 25 plays it.
 
 For tests: `UN_AI_SKIP=5,6` leaves out plays by reason number (`31`: none left out), `UN_AI_ONLY=51` gives them to one team, and `UN_AI_PLAN` names a file with `skip` and `only` lines that is read again at every match. The map side matters: with the same bots on both teams one side won 13 of 20, so always play both sides equally, and do not trust a dozen matches.
 
