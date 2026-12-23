@@ -1,5 +1,6 @@
 """Convert 1.17.2's tables to the server's JSON, using the game's own field numbers."""
 import sys, os; sys.path.insert(0, os.path.join(os.environ.get('UNITE_ROOT') or os.path.abspath(os.path.join(os.path.dirname(os.path.abspath(__file__)), '..')), 'tools')); import paths as _P
+import re
 import sys,re,json,struct,shutil,dataclasses
 from pathlib import Path
 S=Path(_P.R+'server/src'); O=Path(_P.S+'src/SpiritUnite.Core/Databin/Tables')
@@ -49,4 +50,27 @@ for msg in dict.fromkeys(t.message for t in c.TABLES.values()):
 for n,msg in(('databin_BattlePassActivityOption','pbBattlePassActivityOption'),('databin_BattlePassActivityReward','pbBattlePassActivityReward')):   # tables 1.26's server never read
     f={k:c.Field(*v) for k,v in M[msg].items()}; rows=[c.convert_row(b,f,True) for _,b in c.read_rows((I/f'{n}.bin').read_bytes())]
     c.write_rows(S/c.DEFAULT_OUTPUT/f'{msg}.json',rows); done+=1; print(msg,len(rows),'rows')
+def more_tables():      # Prize Machine ("ball lottery") and Weekly Log-In Bonus: the server had no answer for them
+    from luaproto import flds
+    def ints(v):
+        o=[];x=s=0
+        for q in v:
+            x|=(q&127)<<s; s+=7
+            if q<128: o.append(x); x=s=0
+        return o
+    def dec(m,b):
+        r={n:[] if rep else '' if t=='string' else 0 for n,t,rep in M[m].values()}
+        for k,v in flds(b):
+            if k not in M[m]: continue
+            n,t,rep=M[m][k]; v=v.decode() if t=='string' else dec(t,v) if t in M else ints(v) if rep and not isinstance(v,int) else v
+            if rep: r[n]+=v if isinstance(v,list) else [v]
+            else: r[n]=v
+        return r
+    for n,keep in(('BallLotteryAward',('AwardID','AwardResID','AwardResNum','AwardProgressScheme')),('BallLotteryPoolAward',('AwardPoolID','RrefreshIndex','AwardID')),('BallLotteryPoolOpen',('AwardPoolID','PeriodStartTime','PeriodEndTime')),('BallLotteryProgressScheme',('ProgressSchemeID','NeedProgress','AwardProgress')),
+                  ('SerialLoginActivity',('ActivityID','MaxWeekReward','NotLoginDecWeek','NotLoginResetWeek')),('SerialLoginReward',('ActivityID','WeekNum','DropID'))):
+        rows=[{k:v for k,v in dec('pb'+n,b).items() if k in keep} for _,b in c.read_rows((I/f'databin_{n}.bin').read_bytes())]
+        json.dump(rows,open(S/c.DEFAULT_OUTPUT/f'pb{n}.json','w',newline='\n'),indent=1); print('pb'+n,len(rows),'rows')
+    p=S/c.DEFAULT_OUTPUT/'pbActivity_Base.json'; t=p.read_text(encoding='utf8'); new=re.sub(r'("ActivityParam": )17407\b',r'\g<1>17089',t)      # Assist Crash Course, January 2025: the game's data has no missions for it, so it uses the previous run's (event_tables.py does the same for the game)
+    p.write_text(new,encoding='utf8',newline='\n'); print('crash course missions',t!=new or '17089' in t)
+sys.path.insert(0,_P.R+'tools'); more_tables(); done+=6
 print(done,'converted',kept,'kept from 1.26')
