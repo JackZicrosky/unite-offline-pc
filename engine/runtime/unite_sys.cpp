@@ -44,7 +44,7 @@ static HleReg k_regs[] = {
     // on-screen keyboard: cancelled
     
     {"_ZN2nn2oe42SetOperationModeChangedNotificationEnabledEb", nothing}, {"_ZN2nn2oe21IsCpuOverclockEnabledEv", zero},
-    {"_ZN2nn5audio13ListAudioOutsEPNS0_12AudioOutInfoEi", zero}, {"_ZN2nn5audio12ListAudioInsEPNS0_11AudioInInfoEi", zero},
+    {"_ZN2nn5audio13ListAudioOutsEPNS0_12AudioOutInfoEi", zero},
 };
 static void empty_list(Ctx* c) { *(int*)c->x[0] = 0; c->x[0] = 0; }
 static HleReg k_lists[] = {

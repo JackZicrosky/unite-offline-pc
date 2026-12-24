@@ -23,6 +23,8 @@ Only with other people in your team; bots do not talk. Both trainers must be lev
 
 The sound goes through the host's PC, never through an official server. Speech is not filtered. Text chat and names block racial slurs only.
 
+Voices sound a little rough, and long pauses are shortened: that is the game's own voice code, not the connection.
+
 **Not in the same house?** Use a private network such as [Tailscale](https://tailscale.com) (free for personal use): both join it, then use the host's 100.x address. Nothing has to be opened in the router.
 Or forward TCP and UDP port 33170 to the host and switch on *Accept other networks too*; use a long password. Only if neither works (some providers do not allow either), a relay such as playit.gg can
 stand in: it sees the unencrypted traffic.

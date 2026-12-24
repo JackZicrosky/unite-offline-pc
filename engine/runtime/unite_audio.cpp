@@ -113,7 +113,7 @@ void open_out(Ctx* c, u64 ev, u64 par) {
     Out* o = new Out; const u32 r = *(u32*)par; const u16 ch = *(u16*)(par + 4);
     if (r) o->rate = r;
     o->ch = ch >= 6 ? 6 : 2; o->event = ev; if (ev) hle_sysevent_init(ev, true);
-    if (const char* w = getenv("UN_AUDIO_WAV")) if (*w && (o->wav = fopen(w, "wb"))) wav_head(o);
+    if (const char* w = getenv("UN_AUDIO_WAV")) if (static int nth = 0; *w && (o->wav = fopen((++nth > 1 ? std::string(w) + "." + std::to_string(nth) + ".wav" : std::string(w)).c_str(), "wb"))) wav_head(o);   // (the voice chat has an output of its own: file.2.wav)
     if (const char* v = getenv("TOTK_VOLUME")) if (*v) o->gain = (float)atof(v);
     { std::lock_guard<std::mutex> l(g_m); g_outs[c->x[0]] = o; }
     o->th = std::thread(run, o);

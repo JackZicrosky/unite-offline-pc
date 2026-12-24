@@ -102,11 +102,12 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR args, int) {
     for (const wchar_t *d : {L"userdata", L"userdata-new", L"overlay", L"crashes", L"cache"}) CreateDirectoryW((U + d).c_str(), 0);
     CreateDirectoryW((R + L"Screenshots").c_str(), 0);
     auto set = [](const wchar_t *k, const wstring &v) { SetEnvironmentVariableW(k, v.empty() ? nullptr : v.c_str()); };
+    if (!test) set(L"TOTK_PRIORITY", L"normal");   // (without it the engine puts itself at idle priority, whatever it was started with)
     set(L"VULKAN_SDK", L""); set(L"TOTK_IMG", G + L"img"); set(L"TOTK_ROMFS", U + L"romfs-none"); set(L"TOTK_ROMFS_PACK", G + L"romfs.bin"); set(L"TOTK_USERDATA", U + (test ? (fresh ? L"userdata-new-test" : L"userdata-test") : fresh ? L"userdata-new" : L"userdata"));   // (my checks never touch the real trainer)
    
     set(L"TOTK_OVERLAY", U + L"overlay"); set(L"TOTK_CRASH_DIR", U + L"crashes"); if (!test) set(L"TOTK_PC_SHOT_DIR", R + L"Screenshots"); set(L"TOTK_DLSS_FG", L"0"); set(L"TOTK_FSR_FG", L"0"); set(L"TOTK_PAUSE_UNFOCUSED", L"0"); set(L"TOTK_RENDER_RES", L"1920x1080"); set(L"TOTK_RES_SCALE", L"auto");
     if (test) { set(L"TOTK_AUDIO", L"null"); set(L"TOTK_NO_FOCUS", L"1"); set(L"UN_OFFSCREEN", L"1"); if (!GetEnvironmentVariableW(L"NX_SET_DISPLAY_WINDOW_MODE", p, MAX_PATH)) set(L"NX_SET_DISPLAY_WINDOW_MODE", L"windowed"); }
-    HANDLE g = run(L"\"" + G + L"rt\\unite.exe\" \"" + G + L"img\"", U, U + L"out.txt", test ? BELOW_NORMAL_PRIORITY_CLASS : ABOVE_NORMAL_PRIORITY_CLASS); DWORD code = 0;
+    HANDLE g = run(L"\"" + G + L"rt\\unite.exe\" \"" + G + L"img\"", U, U + L"out.txt", test ? BELOW_NORMAL_PRIORITY_CLASS : NORMAL_PRIORITY_CLASS); DWORD code = 0;
     if (!g) return fail(L"The game could not be started:\n" + G + L"rt\\unite.exe");
     for (int i = 0; i < 80 && WaitForSingleObject(g, 100) == WAIT_TIMEOUT; i++) { pump_messages(); if (FindWindowW(L"TotKRecomp", nullptr)) break; }
     if (g_wnd) DestroyWindow(g_wnd); g_wnd = nullptr; WaitForSingleObject(g, INFINITE); GetExitCodeProcess(g, &code);
