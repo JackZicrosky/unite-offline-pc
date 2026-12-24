@@ -1,5 +1,5 @@
 // UNITE's sound: nn::audio::AudioOut (its Wwise mixes everything itself and hands over finished PCM16 buffers) through WASAPI
-// shared mode (Windows converts to the device's format), following the default device. nn::audio::AudioIn: no microphone.
+// shared mode (Windows converts to the device's format), following the default device. nn::audio::AudioIn: the microphone.
 // TOTK_AUDIO=0 / null: silent, paced by the clock. UN_AUDIO_WAV=<file>: everything the game plays, as a WAV (silent runs too).
 #include "hle.h"
 #define NOMINMAX
@@ -162,9 +162,87 @@ HLE_AS(ao_Close, "_ZN2nn5audio13CloseAudioOutEPNS0_8AudioOutE") {
     o->quit = true; SetEvent(o->wake); o->th.join(); if (o->wav) { wav_head(o); fclose(o->wav); }
     CloseHandle(o->wake); delete o;
 }
-// no microphone: "not found" (nn::audio, 153-0001), so voice chat stays off
-HLE_AS(ai_Open, "_ZN2nn5audio11OpenAudioInEPNS0_7AudioInEPKcRKNS0_16AudioInParameterE") { c->x[0] = 153 | 1 << 9; }
-HLE_AS(ai_OpenDef, "_ZN2nn5audio18OpenDefaultAudioInEPNS0_7AudioInERKNS0_16AudioInParameterE") { c->x[0] = 153 | 1 << 9; }
+// The microphone (nn::audio::AudioIn), for the game's voice chat: the Windows default one, 48 kHz, 16 bits, 2 channels. It is open only
+// while the game records (between Start and Stop). No microphone, or a silent run (TOTK_AUDIO=0): silence at the same pace.
+// UN_MIC_WAV=<file>: a 48 kHz 16-bit stereo WAV instead of a real microphone (tests).
+namespace {
+struct In {
+    std::mutex m; std::thread th; std::atomic<bool> quit{false}, started{false}; HANDLE wake = CreateEventW(nullptr, FALSE, FALSE, nullptr);
+    std::deque<u64> queued, released; std::vector<u8> fifo; u32 peak = 0;
+};
+std::unordered_map<u64, In*> g_ins;
+In* get_in(u64 a) { std::lock_guard<std::mutex> l(g_m); auto it = g_ins.find(a); return it == g_ins.end() ? nullptr : it->second; }
+void hand_over(In* o) {   // (o->m held) recorded sound into the game's buffers, each given back once it is full
+    size_t rd = 0;
+    while (!o->queued.empty()) {
+        OutBuf* b = (OutBuf*)o->queued.front(); const size_t want = b->size ? b->size : b->capacity; if (!want || o->fifo.size() - rd < want) break;
+        memcpy((void*)(b->data + b->offset), o->fifo.data() + rd, want); b->size = want; rd += want; o->released.push_back(o->queued.front()); o->queued.pop_front();
+    }
+    o->fifo.erase(o->fifo.begin(), o->fifo.begin() + rd);
+    if (o->fifo.size() > 48000 * 4 / 2) o->fifo.erase(o->fifo.begin(), o->fifo.end() - 48000 * 4 / 10);      // the game fell behind: keep the newest 0.1 s
+}
+void listen(In* o) {
+    CoInitializeEx(nullptr, COINIT_MULTITHREADED); DWORD ti = 0; HANDLE mm = AvSetMmThreadCharacteristicsW(L"Pro Audio", &ti);
+    IMMDeviceEnumerator* en = nullptr; IAudioClient* ac = nullptr; IAudioCaptureClient* cc = nullptr; ULONGLONG tried = 0;
+    std::vector<u8> wav; size_t wp = 0;
+    if (const char* w = getenv("UN_MIC_WAV")) if (FILE* f = *w ? fopen(w, "rb") : nullptr) { fseek(f, 0, SEEK_END); long n = ftell(f); if (n > 48) { wav.resize((size_t)(n - 44) & ~(size_t)3); fseek(f, 44, SEEK_SET); wav.resize(fread(wav.data(), 1, wav.size(), f) & ~(size_t)3); } fclose(f); printf("[audio] microphone: a sound file instead, %zu bytes\n", wav.size()); }
+    const bool real = wav.empty() && !null_audio(); if (real) CoCreateInstance(__uuidof(MMDeviceEnumerator), nullptr, CLSCTX_ALL, __uuidof(IMMDeviceEnumerator), (void**)&en);
+    auto close = [&] { if (ac) ac->Stop(); if (cc) { cc->Release(); cc = nullptr; } if (ac) { ac->Release(); ac = nullptr; } };
+    LARGE_INTEGER t0{}; u64 made = 0;                       // the clock's pace, without a device
+    while (!o->quit) {
+        WaitForSingleObject(o->wake, o->started ? 10 : 200);
+        if (!o->started) { if (ac) { close(); printf("[audio] microphone closed\n"); fflush(stdout); } t0.QuadPart = 0; tried = 0; continue; }
+        const ULONGLONG now = GetTickCount64();
+        if (en && !ac && (!tried || now - tried > 2000)) {
+            tried = now; IMMDevice* d = nullptr; HRESULT hr = en->GetDefaultAudioEndpoint(eCapture, eCommunications, &d);
+            if (SUCCEEDED(hr)) { hr = d->Activate(__uuidof(IAudioClient), CLSCTX_ALL, nullptr, (void**)&ac); d->Release(); }
+            WAVEFORMATEX wf{WAVE_FORMAT_PCM, 2, 48000, 192000, 4, 16, 0};
+            if (SUCCEEDED(hr)) hr = ac->Initialize(AUDCLNT_SHAREMODE_SHARED, AUDCLNT_STREAMFLAGS_AUTOCONVERTPCM | AUDCLNT_STREAMFLAGS_SRC_DEFAULT_QUALITY, 1000000, 0, &wf, nullptr);
+            if (SUCCEEDED(hr)) hr = ac->GetService(__uuidof(IAudioCaptureClient), (void**)&cc);
+            if (SUCCEEDED(hr)) hr = ac->Start();
+            static int said = 0; if (FAILED(hr)) { close(); if (said++ < 3) printf("[audio] no microphone (hr %08lx): silence\n", (unsigned long)hr); } else printf("[audio] microphone open\n");
+            fflush(stdout); if (ac) t0.QuadPart = 0;
+        }
+        std::lock_guard<std::mutex> l(o->m);
+        if (ac) {
+            UINT32 n = 0; BYTE* p = nullptr; DWORD fl = 0; HRESULT hr;
+            while (SUCCEEDED(hr = cc->GetNextPacketSize(&n)) && n && SUCCEEDED(hr = cc->GetBuffer(&p, &n, &fl, nullptr, nullptr))) {
+                const size_t at = o->fifo.size(); o->fifo.resize(at + n * 4); if (!(fl & AUDCLNT_BUFFERFLAGS_SILENT)) memcpy(o->fifo.data() + at, p, n * 4); cc->ReleaseBuffer(n); }
+            if (FAILED(hr)) close();                            // unplugged: the next default one, or silence
+        } else {
+            LARGE_INTEGER n; QueryPerformanceCounter(&n); if (!t0.QuadPart) t0 = n, made = 0;
+            const u64 due = (u64)((n.QuadPart - t0.QuadPart) / qfreq() * 48000) * 4; if (due > made) { const size_t at = o->fifo.size(), k = (size_t)(due - made); o->fifo.resize(at + k); made = due;
+                if (!wav.empty()) for (size_t i = 0; i < k; i++) { o->fifo[at + i] = wav[wp]; if (++wp == wav.size()) wp = 0; } }
+        }
+        hand_over(o);
+    }
+    close(); if (en) en->Release(); if (mm) AvRevertMmThreadCharacteristics(mm); CoUninitialize();
+}
+void open_in(Ctx* c) { In* o = new In; { std::lock_guard<std::mutex> l(g_m); g_ins[c->x[0]] = o; } o->th = std::thread(listen, o); printf("[audio] the game opened its microphone input\n"); fflush(stdout); c->x[0] = 0; }
+}  // namespace
+HLE_AS(ai_Open, "_ZN2nn5audio11OpenAudioInEPNS0_7AudioInEPKcRKNS0_16AudioInParameterE") { open_in(c); }
+HLE_AS(ai_OpenDef, "_ZN2nn5audio18OpenDefaultAudioInEPNS0_7AudioInERKNS0_16AudioInParameterE") { open_in(c); }
+HLE_AS(ai_List, "_ZN2nn5audio12ListAudioInsEPNS0_11AudioInInfoEi") { if ((int)c->x[1] > 0) { memset((void*)c->x[0], 0, 256); strcpy((char*)c->x[0], "BuiltInHeadset"); c->x[0] = 1; } else c->x[0] = 0; }
+HLE_AS(ai_Rate, "_ZN2nn5audio20GetAudioInSampleRateEPKNS0_7AudioInE") { c->x[0] = 48000; }
+HLE_AS(ai_Channels, "_ZN2nn5audio22GetAudioInChannelCountEPKNS0_7AudioInE") { c->x[0] = 2; }
+HLE_AS(ai_Format, "_ZN2nn5audio22GetAudioInSampleFormatEPKNS0_7AudioInE") { c->x[0] = 2; }   // PcmInt16
+HLE_AS(ai_SetInfo, "_ZN2nn5audio20SetAudioInBufferInfoEPNS0_13AudioInBufferEPvmm") { *(OutBuf*)c->x[0] = {0, c->x[1], c->x[2], c->x[3], 0}; }
+HLE_AS(ai_Data, "_ZN2nn5audio27GetAudioInBufferDataPointerEPKNS0_13AudioInBufferE") { c->x[0] = ((OutBuf*)c->x[0])->data; }
+HLE_AS(ai_Size, "_ZN2nn5audio24GetAudioInBufferDataSizeEPKNS0_13AudioInBufferE") { c->x[0] = ((OutBuf*)c->x[0])->size; }
+HLE_AS(ai_Start, "_ZN2nn5audio12StartAudioInEPNS0_7AudioInE") { In* o = get_in(c->x[0]); c->x[0] = 0; if (o) o->started = true, SetEvent(o->wake); }
+HLE_AS(ai_Stop, "_ZN2nn5audio11StopAudioInEPNS0_7AudioInE") {
+    In* o = get_in(c->x[0]); if (!o) return; o->started = false; SetEvent(o->wake); std::lock_guard<std::mutex> l(o->m); o->fifo.clear();
+    while (!o->queued.empty()) { ((OutBuf*)o->queued.front())->size = 0; o->released.push_back(o->queued.front()); o->queued.pop_front(); }   // (nothing recorded in these)
+}
+HLE_AS(ai_Append, "_ZN2nn5audio19AppendAudioInBufferEPNS0_7AudioInEPNS0_13AudioInBufferE") {
+    In* o = get_in(c->x[0]); const u64 b = c->x[1]; c->x[0] = 0; if (!o) return; std::lock_guard<std::mutex> l(o->m); if (o->queued.size() + o->released.size() >= 32) return; o->queued.push_back(b); c->x[0] = 1;
+}
+HLE_AS(ai_Released, "_ZN2nn5audio24GetReleasedAudioInBufferEPNS0_7AudioInE") {
+    In* o = get_in(c->x[0]); c->x[0] = 0; if (!o) return; std::lock_guard<std::mutex> l(o->m); if (o->released.empty()) return; c->x[0] = o->released.front(); o->released.pop_front();
+}
+HLE_AS(ai_Close, "_ZN2nn5audio12CloseAudioInEPNS0_7AudioInE") {
+    In* o = get_in(c->x[0]); if (!o) return; { std::lock_guard<std::mutex> l(g_m); g_ins.erase(c->x[0]); } o->quit = true; SetEvent(o->wake); o->th.join(); CloseHandle(o->wake); delete o;
+}
 HLE_AS(ad_Name, "_ZN2nn5audio24GetActiveAudioDeviceNameEPNS0_15AudioDeviceNameE") { memset((void*)c->x[0], 0, 256); strcpy((char*)c->x[0], "AudioTvOutput"); }
 HLE_AS(ar_IsValid, "_ZN2nn5audio29IsValidAudioRendererParameterERKNS0_22AudioRendererParameterE") { c->x[0] = 1; }
 HLE_AS(ar_State, "_ZN2nn5audio21GetAudioRendererStateENS0_19AudioRendererHandleE") { c->x[0] = 0; }   // Started

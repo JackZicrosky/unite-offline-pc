@@ -6,6 +6,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <random>
 #include <string>
 void hle_sysevent_init(u64 ev, bool autoclear);
 void hle_sysevent_signal(u64 ev);
@@ -61,8 +62,16 @@ HLE_AS(acc_ListAllUsers, "_ZN2nn7account12ListAllUsersEPiPNS0_3UidEi") {     // 
     c->x[0] = 0;
 }
 HLE_AS(acc_NsaId, "_ZN2nn7account26GetNetworkServiceAccountIdEPNS0_23NetworkServiceAccountIdERKNS0_10UserHandleE") { *(u64*)c->x[0] = 0x5a1c0de000000001ull; c->x[0] = 0; }   // a made-up local account number
+// Who logs in: at home always the same one. At a friend's (UN_SERVER_IP) every PC needs its own, or all would be the host's trainer: a random
+// one, made once and kept with this PC's user data.
+static const char* account() {
+    static char t[40] = "5a1c0de0-0000-4000-8000-000000000001"; static bool done = false; if (done) return t; done = true; const char *ip = getenv("UN_SERVER_IP"), *u = getenv("TOTK_USERDATA"); if (!ip || !*ip || !u) return t;
+    const std::string f = std::string(u) + "/friend-account.txt"; char r[40] = {}; if (FILE* i = fopen(f.c_str(), "rb")) { size_t n = fread(r, 1, 36, i); fclose(i); if (n == 36 && r[8] == '-' && r[23] == '-') { memcpy(t, r, 36); return t; } }
+    std::random_device d; snprintf(t, sizeof t, "%08x-%04x-4%03x-8%03x-%08x%04x", d(), d() & 0xffff, d() & 0xfff, d() & 0xfff, d(), d() & 0xffff); if (FILE* o = fopen(f.c_str(), "wb")) { fwrite(t, 1, 36, o); fclose(o); }
+    return t;
+}
 // a made-up code the local server accepts; it means nothing to anybody else
-HLE_AS(acc_AuthCode, "_ZN2nn7account42NintendoAccountAuthorizationRequestContext20GetAuthorizationCodeEPmPcm") { static const char t[] = "5a1c0de0-0000-4000-8000-000000000001"; u64 n = sizeof t - 1; if (c->x[3] > n) memcpy((void*)c->x[2], t, n + 1); *(u64*)c->x[1] = n; c->x[0] = 0; }
+HLE_AS(acc_AuthCode, "_ZN2nn7account42NintendoAccountAuthorizationRequestContext20GetAuthorizationCodeEPmPcm") { const char* t = account(); u64 n = 36; if (c->x[3] > n) memcpy((void*)c->x[2], t, n + 1); *(u64*)c->x[1] = n; c->x[0] = 0; }
 HLE_AS(acc_LoadToken, "_ZN2nn7account37LoadNetworkServiceAccountIdTokenCacheEPmPcmRKNS0_10UserHandleE") { static const char t[] = "local.this-pc-only.unite"; u64 n = sizeof t - 1; if (c->x[2] >= n) memcpy((void*)c->x[1], t, n); *(u64*)c->x[0] = n; c->x[0] = 0; }
 static bool parse_ip(const char* s, u32* out) { unsigned a, b, d, e; char x; if (sscanf(s, "%u.%u.%u.%u%c", &a, &b, &d, &e, &x) != 4 || (a | b | d | e) > 255) return false; *out = a | b << 8 | d << 16 | e << 24; return true; }
 HLE_AS(so_pton, "_ZN2nn6socket8InetPtonEiPKcPv") { c->x[0] = (int)c->x[0] == 2 && parse_ip((const char*)c->x[1], (u32*)c->x[2]); }

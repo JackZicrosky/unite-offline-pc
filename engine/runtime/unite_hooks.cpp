@@ -1,5 +1,6 @@
 // UNITE: our code in front of single game functions (tools/hook.py renames each original to o_<offset>).
 #include "hle.h"
+#include "unite_words.h"
 #include <windows.h>
 #include <cstdio>
 #include <cstdlib>
@@ -116,7 +117,11 @@ HOOK(22248a4) { *(u32*)c->x[0] = 0; c->x[0] = 0xf201; }
 HOOK(22248b8) { c->x[0] = 0; }
 HOOK(22248c0) { *(u64*)c->x[0] = 0; c->x[0] = 0; }
 // the Switch's word filter for names and chat: nothing to filter on the player's own server
-HOOK(23c7000) { if (c->x[1]) *(int*)c->x[1] = 0; c->x[0] = 0; }
+HOOK(23c7000) { const int n = c->x[2] ? words::mask((char16_t*)c->x[2]) : 0; if (c->x[1]) *(int*)c->x[1] = n; c->x[0] = 0; }   // names and chat: racial slurs only
+static const bool words_test = [] {   // UN_WORDS_TEST=<file>: every line of it through the word filter into <file>.out, then the program ends
+    const char* f = getenv("UN_WORDS_TEST"); FILE* i = f && *f ? fopen(f, "rb") : nullptr; if (!i) return false; FILE* o = fopen((std::string(f) + ".out").c_str(), "wb"); char l[2000];
+    while (o && fgets(l, sizeof l, i)) { wchar_t w[2000]; l[strcspn(l, "\r\n")] = 0; MultiByteToWideChar(CP_UTF8, 0, l, -1, w, 2000); const int n = words::mask((char16_t*)w); WideCharToMultiByte(CP_UTF8, 0, w, -1, l, sizeof l, nullptr, nullptr); fprintf(o, "%d\t%s\n", n, l); }
+    if (o) fclose(o); fclose(i); ExitProcess(0); }();
 // the bots' decision trees, for reading (UN_DUMP)
 HOOK(4a4c8c0) { if (dumpdir()) { printf("[ai] tree %s\n", cs(c->x[1]).c_str()); fflush(stdout); } o_4a4c8c0(c); }
 HOOK(4dd4690) { if (dumpdir()) if (u64 a = c->x[1]) dump("bson", "tree", (void*)(a + 0x20), *(u32*)(a + 0x18)); o_4dd4690(c); }

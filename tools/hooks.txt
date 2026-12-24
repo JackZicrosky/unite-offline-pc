@@ -45,3 +45,12 @@
 6ea18b0 Text.GetGenerationSettings
 300b470 MobaBattleSceneCtrl.OnEnterRenderSettings (edge smoothing stays on in matches)
 300c450 MobaBattleSceneCtrl.OnExitRenderSettings
+29ae170 LPropertySys.ChangeHPImpl (boss damage by team)
+29a5bc0 LPropertySys.ChangeStatus (who a boss's reward goes to)
+2cfb6e0 LBattleStatSys.OnKill (log)
+2e8ef80 LPropertyUtil.IsCapable (Full Heal)
+30bfcd0 LSkillUtil.IsActiveSkillUsable (Full Heal)
+30c58f0 LSkillUtil.CheckUseSkillCondition (Full Heal)
+2c9cfe0 LSkillSys.UseActiveSkill (Full Heal)
+30bee70 LSkillUtil.TryAbortCurUseSkill (Full Heal)
+3030df0 MSkillSlot.get_IsForbid (Full Heal button)

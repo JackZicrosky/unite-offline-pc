@@ -65,8 +65,8 @@ def server():
         c.setdefault('ResourceArchive', {})['Directory'] = SV + 'work/resources'
         for k in ('TcpServer', 'HttpServer'): c.setdefault(k, {})['BindAddress'] = '127.0.0.1'
         json.dump(c, open(conf, 'w', encoding='utf8'), indent=2)
-        for name in ('data', 'data-test'):      # the player's save, and a separate one for tests
-            run(SV + 'mariadb/bin/mariadb-install-db.exe', '--datadir=' + SV + name, '--password=' + pw, stdout=subprocess.DEVNULL); ini = SV + 'work/' + ('my' if name == 'data' else 'my-test') + '.ini'
+        for name in ('data', 'data-new', 'data-test'):      # the player's save, a second one that starts from nothing, and a separate one for tests
+            run(SV + 'mariadb/bin/mariadb-install-db.exe', '--datadir=' + SV + name, '--password=' + pw, stdout=subprocess.DEVNULL); ini = SV + 'work/' + name.replace('data', 'my') + '.ini'
             open(ini, 'w').write(f'[mysqld]\nport=33071\nbind-address=127.0.0.1\ndatadir={SV}{name}\ninnodb_buffer_pool_size=128M\nskip-name-resolve\n')
             db = subprocess.Popen([SV + 'mariadb/bin/mariadbd.exe', '--defaults-file=' + ini]); time.sleep(8)
             try: subprocess.run([SV + 'mariadb/bin/mariadb.exe', '-h127.0.0.1', '-P33071', '-uroot', '-e', 'CREATE DATABASE IF NOT EXISTS spiritunite CHARACTER SET utf8mb4; USE spiritunite; SOURCE ' + SV + 'src/sql/spiritunite.sql;'], env=dict(os.environ, MYSQL_PWD=pw), check=True)

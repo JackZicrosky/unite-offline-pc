@@ -694,7 +694,19 @@ diff --git a/src/SpiritUnite.Core/Database/Repositories/BagRepository.cs b/src/S
 diff --git a/src/SpiritUnite.Core/Database/Repositories/RoleRepository.cs b/src/SpiritUnite.Core/Database/Repositories/RoleRepository.cs
 --- a/src/SpiritUnite.Core/Database/Repositories/RoleRepository.cs
 +++ b/src/SpiritUnite.Core/Database/Repositories/RoleRepository.cs
-@@ -94,9 +94,12 @@ public sealed class RoleRepository(DataOptions options, TimeProvider clock)
+@@ -91,12 +91,24 @@ public sealed class RoleRepository(DataOptions options, TimeProvider clock)
+         return PB_ENUM_RES_ERROR_CODE.PbErrCommonSucc;
+     }
+ 
++    /// <summary>Real days since the trainer was made (0 on the first day), by the PC's own date: the season clock above loops.</summary>
++    public async Task<int> FindRealAgeInDaysAsync(ulong gameUlongUID)
++    {
++        await using var database = new DataConnection(options);
++        return await database.ExecuteAsync<int>(
++            "SELECT CAST(GREATEST(DATEDIFF(NOW(), created_at), 0) AS SIGNED) FROM role WHERE game_ulong_uid = @gameUlongUID",
++            new DataParameter("gameUlongUID", gameUlongUID, DataType.UInt64));
++    }
++
      public async Task<long> FindCreateTimeAsync(ulong gameUlongUID)
      {
          await using var database = new DataConnection(options);
@@ -708,7 +720,7 @@ diff --git a/src/SpiritUnite.Core/Database/Repositories/RoleRepository.cs b/src/
      }
  
      public async Task<RoleName[]> SearchNamesAsync(string text, int limit)
-@@ -265,6 +268,12 @@ public sealed class RoleRepository(DataOptions options, TimeProvider clock)
+@@ -265,6 +277,12 @@ public sealed class RoleRepository(DataOptions options, TimeProvider clock)
          NewTag = item.NewTag,
      };
  
@@ -1254,6 +1266,31 @@ diff --git a/src/SpiritUnite.Core/Game/BattlePass/BattlePassTasks.cs b/src/Spiri
  
      private static long FindPeriodStart(pbTask_Base task, BattlePassSeasonState current, DateTimeOffset now)
      {
+diff --git a/src/SpiritUnite.Core/Game/BattleVoice/BattleVoiceManager.cs b/src/SpiritUnite.Core/Game/BattleVoice/BattleVoiceManager.cs
+--- a/src/SpiritUnite.Core/Game/BattleVoice/BattleVoiceManager.cs
++++ b/src/SpiritUnite.Core/Game/BattleVoice/BattleVoiceManager.cs
+@@ -7,7 +7,8 @@ namespace SpiritUnite.Game.BattleVoice;
+ 
+ public sealed class BattleVoiceManager(GameData gameData, ILogger<BattleVoiceManager> logger)
+ {
+-    public const int MinGvoiceRoomMembers = 2;
++    // (the game asks for its voice room once, when a lobby opens, so its first player must get in as well: a second one may follow)
++    public const int MinGvoiceRoomMembers = 1;
+ 
+     private const int Closed = 0;
+     private const int Opened = 1;
+@@ -18,9 +19,9 @@ public sealed class BattleVoiceManager(GameData gameData, ILogger<BattleVoiceMan
+ 
+     public event Action<ulong, GVoiceRoomName>? GvoiceRoomRevoked;
+ 
++    // (every player here has a local account, which the game would call a guest: they may talk all the same)
+     public bool IsVoiceSysAvailable(LMNRoleInfo role, bool isGuestAccount) =>
+-        !isGuestAccount
+-        && gameData.GetGlobalIntData(PB_ENUM_RES_RESGLOBAL.PbResglobalVoiceEnable) != VoiceDisabled
++        gameData.GetGlobalIntData(PB_ENUM_RES_RESGLOBAL.PbResglobalVoiceEnable) != VoiceDisabled
+         && RoleProfile.GetLevel(gameData, role) >= gameData.GetGlobalIntData(PB_ENUM_RES_RESGLOBAL.PbResSystemUnlockTypeChatSystem);
+ 
+     public PB_ENUM_RES_ERROR_CODE OpenVoice(ulong uid, int voiceType)
 diff --git a/src/SpiritUnite.Core/Game/Energy/EnergyCenter.cs b/src/SpiritUnite.Core/Game/Energy/EnergyCenter.cs
 --- a/src/SpiritUnite.Core/Game/Energy/EnergyCenter.cs
 +++ b/src/SpiritUnite.Core/Game/Energy/EnergyCenter.cs
@@ -1334,15 +1371,25 @@ diff --git a/src/SpiritUnite.Core/Game/Login/LoginManager.cs b/src/SpiritUnite.C
      RoleInfoStore roles,
      GameData gameData,
      ActivityManager activityManager,
-@@ -161,6 +162,7 @@ public sealed class LoginManager(
+@@ -161,10 +162,17 @@ public sealed class LoginManager(
      {
          var uid = role.GameUlongUID;
          logger.LogInformation("Login from uid {Uid} as {Name}", uid, role.InGameUsrName);
-+        await fullUnlock.ApplyAsync(role);
++        if (!FreshSave.IsOn) await fullUnlock.ApplyAsync(role);
          var wallet = await wallets.LoadAsync(uid);
          await trainerExpGiftManager.LoadAsync(uid);
          await ranked.LoadAsync(uid, reload: true);
-@@ -192,6 +194,7 @@ public sealed class LoginManager(
+         await warmBattles.LoadAsync(uid);
++        if (FreshSave.IsOn)
++        {
++            await newbies.SkipTutorialsAsync(role);
++            wallet = await wallets.LoadAsync(uid);       // (the lessons give coins)
++        }
++
+         var guildInfo = await guilds.BuildAcntGuildInfoAsync(uid);
+         await rallyChallenge.MailUnclaimedRewardsAsync(uid, pushMailNew: false);
+         var acntLoginRsp = await BuildAcntLoginStateAsync(role, isFirstLoginInToday, wallet, guildInfo);
+@@ -192,6 +200,7 @@ public sealed class LoginManager(
          var buyRecords = await shop.GetBuyRecordsAsync(role.GameUlongUID);
          var style = await profiles.LoadAsync(role.GameUlongUID);
          var clientSettings = await settings.LoadAsync(role.GameUlongUID);
@@ -1475,6 +1522,64 @@ diff --git a/src/SpiritUnite.Core/Game/Match/PveMatch.cs b/src/SpiritUnite.Core/
  
      private static pbCOMDT_MULTROOMMEMBER_INFO BuildCatchMemInfo(
          GameData gameData,
+diff --git a/src/SpiritUnite.Core/Game/Newbie/NewbieGiftManager.cs b/src/SpiritUnite.Core/Game/Newbie/NewbieGiftManager.cs
+--- a/src/SpiritUnite.Core/Game/Newbie/NewbieGiftManager.cs
++++ b/src/SpiritUnite.Core/Game/Newbie/NewbieGiftManager.cs
+@@ -233,6 +233,11 @@ public sealed class NewbieGiftManager(
+ 
+     private async Task<int> GetCurrDayGiftIDAsync(LMNRoleInfo role)
+     {
++        if (FreshSave.IsOn)    // the save that starts from nothing: one more gift each real day
++        {
++            return Math.Clamp(await roleRepository.FindRealAgeInDaysAsync(role.GameUlongUID) + FirstNewbieGiftID, FirstNewbieGiftID, GetLastGiftID());
++        }
++
+         var registerTime = await roleRepository.FindCreateTimeAsync(role.GameUlongUID);
+         var registerDay = DateOnly.FromDateTime(DateTimeOffset.FromUnixTimeSeconds(registerTime).UtcDateTime);
+         var today = DateOnly.FromDateTime(clock.GetUtcNow().UtcDateTime);
+diff --git a/src/SpiritUnite.Core/Game/Newbie/NewbieManager.cs b/src/SpiritUnite.Core/Game/Newbie/NewbieManager.cs
+--- a/src/SpiritUnite.Core/Game/Newbie/NewbieManager.cs
++++ b/src/SpiritUnite.Core/Game/Newbie/NewbieManager.cs
+@@ -65,6 +65,21 @@ public sealed class NewbieManager(
+         return [.. CompletePveChallenge(role, newbie), .. await GrantGuideOrderDropAsync(role, archive)];
+     }
+ 
++    /// The save that starts from nothing: every lesson counts as done (with what it gives), except making the trainer and choosing the first Pokemon.
++    public async Task SkipTutorialsAsync(LMNRoleInfo role)
++    {
++        foreach (var step in Enum.GetValues<PB_ENUM_RES_NEWBIE_STATUS_TYPE>())
++        {
++            if (step is not (PB_ENUM_RES_NEWBIE_STATUS_TYPE.PbResNewbieStatusTypeCreaterole or PB_ENUM_RES_NEWBIE_STATUS_TYPE.PbResNewbieStatusTypeTutorialReward or PB_ENUM_RES_NEWBIE_STATUS_TYPE.PbResNewbieStatusTypeMax))
++            {
++                await ArchiveAsync(role, (int)step);
++            }
++        }
++    }
++
++    // (coins too, on the save that skips the lessons: nothing on the screen has to announce them)
++    private static bool IsCoin(int resID) => CoinID.IsSpecialCoin(resID) || (FreshSave.IsOn && resID == CoinID.Cookies);
++
+     public bool IsSkipID(int skipID) => newbiesBySkipID.Contains(skipID);
+ 
+     public async Task<GamePacket[]> SkipNewbieStepAsync(LMNRoleInfo role, int skipID)
+@@ -130,7 +145,7 @@ public sealed class NewbieManager(
+         var drops = dropsById[sDropID].ToArray();
+         var grants = new List<GamePacket>();
+         var specialCoins = drops
+-            .Where(drop => CoinID.IsSpecialCoin(drop.ResID))
++            .Where(drop => IsCoin(drop.ResID))
+             .GroupBy(drop => drop.ResID)
+             .ToDictionary(group => group.Key, group => group.Sum(drop => (long)drop.ResNum));
+         if (specialCoins.Count > 0)
+@@ -138,7 +153,7 @@ public sealed class NewbieManager(
+             grants.AddRange(await GrantSpecialCoinsAsync(role, sDropID, archive, specialCoins));
+         }
+ 
+-        foreach (var drop in drops.Where(drop => !CoinID.IsSpecialCoin(drop.ResID)))
++        foreach (var drop in drops.Where(drop => !IsCoin(drop.ResID)))
+         {
+             grants.AddRange(await GrantDropAsync(role, drop, archive));
+         }
 diff --git a/src/SpiritUnite.Core/Game/Ranked/RankedLadder.cs b/src/SpiritUnite.Core/Game/Ranked/RankedLadder.cs
 --- a/src/SpiritUnite.Core/Game/Ranked/RankedLadder.cs
 +++ b/src/SpiritUnite.Core/Game/Ranked/RankedLadder.cs
@@ -1557,6 +1662,30 @@ diff --git a/src/SpiritUnite.Core/Game/Role/LMNRoleInfo.cs b/src/SpiritUnite.Cor
 diff --git a/src/SpiritUnite.Core/Game/Room/RoomManager.cs b/src/SpiritUnite.Core/Game/Room/RoomManager.cs
 --- a/src/SpiritUnite.Core/Game/Room/RoomManager.cs
 +++ b/src/SpiritUnite.Core/Game/Room/RoomManager.cs
+@@ -204,9 +204,9 @@ public sealed class RoomManager(
+             roomsById[room.RoomID] = room;
+             roomsByShowId[room.RoomShowId] = room;
+             roomsByUid[uid] = room;
+-            return new RoomOutcome()
++            return JoinGvoiceRoom(room, new RoomOutcome()
+                 .Reply(PB_ENUM_CS_MSGID_DEF.PbScidJoinRoomNtf, BuildJoinRoomNtf(room, uid, request.FromSystemType, JoinRoomTypeNormal))
+-                .Push(uid, PB_ENUM_CS_MSGID_DEF.PbScidRoomChgNtf, RoomNotices.ShowIdChg(room));
++                .Push(uid, PB_ENUM_CS_MSGID_DEF.PbScidRoomChgNtf, RoomNotices.ShowIdChg(room)));
+         }
+     }
+ 
+@@ -300,9 +300,9 @@ public sealed class RoomManager(
+             roomsByShowId[room.RoomShowId] = room;
+             roomsByUid[uid] = room;
+             plan.SettleRoom = room;
+-            return new RoomOutcome()
++            return JoinGvoiceRoom(room, new RoomOutcome()
+                 .Reply(PB_ENUM_CS_MSGID_DEF.PbScidJoinRoomNtf, BuildJoinRoomNtf(room, uid, 0, JoinRoomTypeSettle))
+-                .Push(uid, PB_ENUM_CS_MSGID_DEF.PbScidRoomChgNtf, RoomNotices.ShowIdChg(room));
++                .Push(uid, PB_ENUM_CS_MSGID_DEF.PbScidRoomChgNtf, RoomNotices.ShowIdChg(room)));
+         }
+     }
+ 
 @@ -568,10 +568,12 @@ public sealed class RoomManager(
              }
  

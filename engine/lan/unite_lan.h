@@ -24,7 +24,7 @@
 #pragma comment(lib, "bcrypt")
 #pragma comment(lib, "iphlpapi")
 namespace lan {
-constexpr uint16_t PORT = 33170, VERSION = 1;                       // VERSION: everyone in a match simulates it, so AI and engine must agree: raise it when a bot decision changes
+constexpr uint16_t PORT = 33170, VERSION = 2;                       // VERSION: everyone in a match simulates it, so AI and engine must agree: raise it when a bot decision changes
 #ifndef LAN_SHIFT
 #define LAN_SHIFT 0                                                  // (the self-test uses other ports)
 #endif

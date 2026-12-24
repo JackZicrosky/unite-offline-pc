@@ -19,6 +19,22 @@ a game server on your own PC. You play against bots or with friends on your netw
 | Settings window: F10, or L3 + R3 | graphics, controls, sound, bots, online, events, icon |
 | Mark all as read: right stick click in the lobby | clears every red dot, "new" marker and unread mail at once and remembers it; claims and deletes nothing. New dots appear as usual. The empty held-item slot warning in the Pokémon picker stays |
 
+## House rules in this one
+
+- **Bosses go to the team that did the work.** For the Regis and Rayquaza, the last hit no longer decides: the reward goes to the team that dealt the larger share of the boss's health.
+  Health the boss gets back takes the same share off both teams' count, and a full heal starts it over. An exact tie goes to the last hit. Zapdos, Drednaw and the other maps' bosses keep
+  the game's rule. `UN_BOSS_LASTHIT=1` brings the original rule back. ([engine/runtime/unite_boss.cpp](engine/runtime/unite_boss.cpp))
+- **Full Heal always works when it is off cooldown**, also while stunned, asleep, frozen, silenced, held or in the middle of a move, and it ends whatever keeps the Pokémon from acting. The cooldown is unchanged.
+  Bots play by the same rule. `UN_HEAL_ORIGINAL=1` brings the original rule back. ([engine/runtime/unite_heal.cpp](engine/runtime/unite_heal.cpp))
+- **No word filter, except for racial slurs**, in names and chat, in every language the filter covered. The list is `engine/runtime/unite_words.h` (written in ROT13). Speech is never filtered.
+- **Voice chat** for friends in the same team; see [docs/LAN.md](docs/LAN.md).
+
+## Two saves
+
+`Pokémon Unite.exe` opens the save with everything unlocked. `"Pokémon Unite.exe" --save=new` opens a second one that starts from nothing: no items, no coins, and no
+tutorials (what they give is handed over; you still make a trainer and choose the first Pokémon). Make it once with `py tools/new_save.py data-new my-new.ini`; `setup.py server` does it for you.
+The two never touch each other: `server/data` and `server/data-new`, `v1.17.2/run/userdata` and `userdata-new`. Settings (F10) are shared.
+
 ## What you need
 
 - Windows 10 or 11, 64 bit; a CPU with AVX2; a graphics card with Vulkan 1.3; 16 GB memory (the game takes about 7 GB)

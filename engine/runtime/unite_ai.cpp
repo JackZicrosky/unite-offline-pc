@@ -353,7 +353,7 @@ HOOK(2975190) { if (!refuse_help(c, (int)c->x[1], 0)) o_2975190(c); }
 HOOK(2957a40) { if (!refuse_help(c, (int)c->x[2], (int)c->x[1])) o_2957a40(c); }
 // tests: how far the match runs behind the frames that have arrived
 G(2ce3dd0)
-extern double unite_speed_now();
+extern double unite_speed_now(); void unite_heal_tick(Ctx* c);
 // [sync] every 10 s: how evenly the match steps move (15 a second, one every 67 ms; the player's Pokemon moves only when a step runs)
 static double sync_ms() { return std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now().time_since_epoch()).count(); }
 static void sync_track(u64 s) {
@@ -371,7 +371,7 @@ HOOK(2ce3290) {
     sync_track(c->x[1]);
     if (double k = unite_speed_now(); k != 1) { float f = *(float*)&c->v[0] * (float)k; memcpy(&c->v[0], &f, 4); }
     if (ailog()) { static int n; static double sum; u64 s = c->x[1]; sum += *(float*)&c->v[0]; if (s && ++n % 120 == 0) { printf("[sync] client %d newest %d time %d want %.0f ratio %d wait %d delay %d game-sec %.1f\n", *(int*)(s + 0x30), *(int*)(s + 0x38), *(int*)(s + 0x34), *(double*)(s + 0x58), *(int*)(s + 0x60), *(int*)(s + 0xe0), *(int*)(s + 0xdc), sum); fflush(stdout); } }
-    o_2ce3290(c);
+    o_2ce3290(c); { auto v = c->v[0]; unite_heal_tick(c); c->v[0] = v; }
 }
 // (with one player the client makes the frames itself)
 HOOK(2cdc500) { if (double k = unite_speed_now(); k != 1) { double f = *(double*)&c->v[0] * k; memcpy(&c->v[0], &f, 8); } o_2cdc500(c); }
