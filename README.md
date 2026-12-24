@@ -17,6 +17,7 @@ a game server on your own PC. You play against bots or with friends on your netw
 | Event days: set the calendar to any day from July 2021 to February 2025 | the lobby and the event dates follow; not every event was tried |
 | Custom Battle: choose seats and teams, bots in any seat | seats and bots tried |
 | Settings window: F10, or L3 + R3 | graphics, controls, sound, bots, online, events, icon |
+| Mark all as read: right stick click in the lobby | clears every red dot, "new" marker and unread mail at once and remembers it; claims and deletes nothing. New dots appear as usual. The empty held-item slot warning in the Pokémon picker stays |
 
 ## What you need
 

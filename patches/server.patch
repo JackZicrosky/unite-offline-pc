@@ -17,7 +17,15 @@ diff --git a/src/SpiritUnite.Core/Server.cs b/src/SpiritUnite.Core/Server.cs
          await app.RunAsync();
      }
  
-@@ -306,6 +308,7 @@ public static class Server
+@@ -276,6 +278,7 @@ public static class Server
+         builder.Services.AddSingleton<ProfileStatisticRepository>();
+         builder.Services.AddSingleton<FightHistoryRepository>();
+         builder.Services.AddSingleton<SettingsRepository>();
++        builder.Services.AddSingleton<Game.Settings.NotificationReader>();
+         builder.Services.AddSingleton<NewbieChallengeRepository>();
+         builder.Services.AddSingleton<TaskProcessRepository>();
+         builder.Services.AddSingleton<BattleSettlementRepository>();
+@@ -306,6 +309,7 @@ public static class Server
      private static void AddGameData(IHostApplicationBuilder builder)
      {
          var gameData = GameData.Load(Path.Combine(AppContext.BaseDirectory, GameData.DirectoryName));
@@ -25,7 +33,7 @@ diff --git a/src/SpiritUnite.Core/Server.cs b/src/SpiritUnite.Core/Server.cs
          CoinID.UseResIDTypeMatch(gameData.ResIDTypeMatchBase.Rows);
          builder.Services.AddSingleton(gameData);
          builder.Services.AddSingleton(GameNames.Load(Path.Combine(AppContext.BaseDirectory, GameNames.FilePath)));
-@@ -316,7 +319,7 @@ public static class Server
+@@ -316,7 +320,7 @@ public static class Server
      {
          builder.Services.AddSingleton<BackgroundOperations>();
          builder.Services.AddHostedService(services => services.GetRequiredService<BackgroundOperations>());
@@ -34,7 +42,7 @@ diff --git a/src/SpiritUnite.Core/Server.cs b/src/SpiritUnite.Core/Server.cs
          builder.Services.AddSingleton<LobbyRoles>();
          builder.Services.AddSingleton<RelayRoles>();
          builder.Services.AddSingleton<LwipTickets>();
-@@ -423,6 +426,7 @@ public static class Server
+@@ -423,6 +427,7 @@ public static class Server
          builder.Services.AddSingleton<AdminReports>();
          builder.Services.AddSingleton<AdminSquads>();
          builder.Services.AddSingleton<AdminGiveAll>();
@@ -42,7 +50,7 @@ diff --git a/src/SpiritUnite.Core/Server.cs b/src/SpiritUnite.Core/Server.cs
          builder.Services.AddSingleton<RoomManager>();
          builder.Services.AddSingleton<RoomInvites>();
          builder.Services.AddSingleton<MatchScheduler>();
-@@ -430,6 +434,7 @@ public static class Server
+@@ -430,6 +435,7 @@ public static class Server
          builder.Services.AddSingleton<SettleTeamPresence>();
          builder.Services.AddSingleton<RoomMicTips>();
          builder.Services.AddSingleton<ActivityRewardNotices>();
@@ -1303,6 +1311,18 @@ diff --git a/src/SpiritUnite.Core/Game/FightHistory/FightHistoryManager.cs b/src
              .Where(data => data.FightHistoryRecord.MapMode == query.MapMode)
              .ToLookup(data => data.FightHistoryRecord.MapSubMode);
          return [.. mapSubModes.Select(mapSubMode => new pbSCFightHistoryListRsp
+diff --git a/src/SpiritUnite.Core/Game/HeldItem/HeldItemManager.cs b/src/SpiritUnite.Core/Game/HeldItem/HeldItemManager.cs
+--- a/src/SpiritUnite.Core/Game/HeldItem/HeldItemManager.cs
++++ b/src/SpiritUnite.Core/Game/HeldItem/HeldItemManager.cs
+@@ -79,6 +79,8 @@ public sealed class HeldItemManager(
+         return [.. starterGrants.Concat(boundGrants).DistinctBy(grant => grant.ItemId)];
+     }
+ 
++    public IEnumerable<int> UnlockedSlotIndexes(LMNRoleInfo role) => Enumerable.Range(FirstHeldItemSlotIndex, GetHeldItemSlotUnlockNum(role));
++
+     public async Task<pbSCHeldItemSlotNtf> BuildHeldItemSlotNtfAsync(LMNRoleInfo role) => new()
+     {
+         HeldItemSlotUnlockInfo = await BuildHeldItemSlotUnlockInfoAsync(role),
 diff --git a/src/SpiritUnite.Core/Game/Login/LoginManager.cs b/src/SpiritUnite.Core/Game/Login/LoginManager.cs
 --- a/src/SpiritUnite.Core/Game/Login/LoginManager.cs
 +++ b/src/SpiritUnite.Core/Game/Login/LoginManager.cs
@@ -1505,6 +1525,35 @@ diff --git a/src/SpiritUnite.Core/Game/Ranked/RankedOptions.cs b/src/SpiritUnite
  
      public bool IsValid() =>
          WinPointOrOfficial.Count > 0
+diff --git a/src/SpiritUnite.Core/Game/Role/LMNRoleInfo.cs b/src/SpiritUnite.Core/Game/Role/LMNRoleInfo.cs
+--- a/src/SpiritUnite.Core/Game/Role/LMNRoleInfo.cs
++++ b/src/SpiritUnite.Core/Game/Role/LMNRoleInfo.cs
+@@ -390,6 +390,25 @@ public sealed class LMNRoleInfo(
+         }
+     }
+ 
++    public void ClearAllNewTags()
++    {
++        lock (gate)
++        {
++            foreach (var (key, item) in items.Where(entry => entry.Value.NewTag != RoleItemInfo.NoNewTag).ToArray())
++            {
++                items[key] = item with { NewTag = RoleItemInfo.NoNewTag };
++            }
++
++            foreach (var store in new[] { pokemon, timeLimitedPokemonById })
++            {
++                foreach (var owned in store.Values.Where(owned => owned.NewTag != RolePokemonInfo.NoNewTag).ToArray())
++                {
++                    store[owned.PokemonId] = owned with { NewTag = RolePokemonInfo.NoNewTag };
++                }
++            }
++        }
++    }
++
+     public bool TryClearOwnedNewTag(RoleItemType itemType, int itemId, out RoleItemInfo[] cleared)
+     {
+         lock (gate)
 diff --git a/src/SpiritUnite.Core/Game/Room/RoomManager.cs b/src/SpiritUnite.Core/Game/Room/RoomManager.cs
 --- a/src/SpiritUnite.Core/Game/Room/RoomManager.cs
 +++ b/src/SpiritUnite.Core/Game/Room/RoomManager.cs
@@ -1612,6 +1661,23 @@ diff --git a/src/SpiritUnite.Core/Game/Room/SceneMapOpening.cs b/src/SpiritUnite
          {
              null or { IsOpen: true } => RoomOptions.CanUseMap,
              { HasNextOpen: true } => LimitedTimeMapNotOpen,
+diff --git a/src/SpiritUnite.Core/Game/Settings/SettingsManager.cs b/src/SpiritUnite.Core/Game/Settings/SettingsManager.cs
+--- a/src/SpiritUnite.Core/Game/Settings/SettingsManager.cs
++++ b/src/SpiritUnite.Core/Game/Settings/SettingsManager.cs
+@@ -98,6 +98,13 @@ public sealed class SettingsManager(SettingsRepository repository, GameData game
+     public Task ClearBubTipAsync(ulong gameUlongUID, int bubTipID) =>
+         ChangeAsync(gameUlongUID, settings => ClearBubTip(settings, bubTipID));
+ 
++    public Task ClearAllNotificationsAsync(ulong gameUlongUID) => ChangeAsync(gameUlongUID, settings =>
++    {
++        settings.RedDotInfo.RedDotDetail.Clear();
++        settings.BubTipInfo.BubTipDetail.Clear();
++        return true;
++    });
++
+     public Task RecordNotificationsAsync(ulong gameUlongUID, IReadOnlyList<GamePacket> packets) =>
+         packets.Any(packet => IsStoredNotification(packet.MsgID))
+             ? RecordStoredNotificationsAsync(gameUlongUID, packets)
 diff --git a/src/SpiritUnite.Core/Game/Tasks/BattleTasks.cs b/src/SpiritUnite.Core/Game/Tasks/BattleTasks.cs
 --- a/src/SpiritUnite.Core/Game/Tasks/BattleTasks.cs
 +++ b/src/SpiritUnite.Core/Game/Tasks/BattleTasks.cs
@@ -1833,6 +1899,34 @@ diff --git a/src/SpiritUnite.Core/Packets/Handlers/BattlePass/BattlePassActivity
 +
 +    private static pbResultInfo Result(EventPassOutcome outcome) => new() { ResultId = (int)outcome.Result };
  }
+diff --git a/src/SpiritUnite.Core/Packets/Handlers/Settings/SettingsHandlers.cs b/src/SpiritUnite.Core/Packets/Handlers/Settings/SettingsHandlers.cs
+--- a/src/SpiritUnite.Core/Packets/Handlers/Settings/SettingsHandlers.cs
++++ b/src/SpiritUnite.Core/Packets/Handlers/Settings/SettingsHandlers.cs
+@@ -9,6 +9,7 @@ namespace SpiritUnite.Packets.Handlers.Settings;
+ public sealed class SettingsHandlers(
+     RoleInfoStore roles,
+     SettingsManager settings,
++    NotificationReader notifications,
+     FriendPresence presence,
+     TimeProvider clock,
+     ILogger<SettingsHandlers> logger)
+@@ -56,9 +57,15 @@ public sealed class SettingsHandlers(
+     }
+ 
+     [PacketHandler(eNetEventServerType.LobbyServer, PB_ENUM_CS_MSGID_DEF.PbCsidRedDotClearReq)]
+-    public GamePacket[] OnRedDotClearReq(GamePacket request)
++    public async Task<GamePacket[]> OnRedDotClearReq(GamePacket request)
+     {
+         var redDotID = pbCSRedDotClearReq.Parser.ParseFrom(request.PkgData).RedDotID;
++        if (redDotID == NotificationReader.EveryRedDotID)
++        {
++            await notifications.ReadAllAsync(roles.Require(request.Uid));
++            logger.LogInformation("Uid {Uid} marked every notification as read", request.Uid);
++        }
++
+         return [request.Reply(PB_ENUM_CS_MSGID_DEF.PbScidRedDotClearNtf, new pbSCRedDotClearNtf { RedDotID = redDotID })];
+     }
+ 
 diff --git a/src/SpiritUnite.Core/Protobuf/pb_protocol.proto b/src/SpiritUnite.Core/Protobuf/pb_protocol.proto
 --- a/src/SpiritUnite.Core/Protobuf/pb_protocol.proto
 +++ b/src/SpiritUnite.Core/Protobuf/pb_protocol.proto

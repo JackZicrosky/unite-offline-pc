@@ -52,7 +52,36 @@ HOOK(5cf8b80) { u64 e = c->x[1]; const char* n = e ? *(const char**)(*(u64*)e + 
 HOOK(36f9f90) { std::string s = cs(c->x[1]); o_36f9f90(c); if (u64 a = c->x[0]) if (dumpdir()) dump("luafile", s, (void*)(a + 0x20), *(u32*)(a + 0x18)); }
 HOOK(21a6260) { std::string s = c->x[0] ? (const char*)c->x[0] : ""; u64 n = c->x[4], off = c->x[5]; u64 in = c->x[1], il = c->x[2], io = c->x[3]; o_21a6260(c);
     if (dumpdir()) { printf("[aes] %s in=%llx len=%llu off=%llu outLen=%llu outOff=%llu -> %llx\n", s.c_str(), in, il, io, n, off, c->x[0]); if (c->x[0]) dump("aes", s, (void*)c->x[0], n > 0 && n < 1u << 28 ? n : il); } }
+// luaL_loadbufferx(L, text, size, name, mode): see unite_lua.h. UN_LUA_DEV=<file>: for tests, that file runs in the lobby whenever it changes.
+#include "unite_lua.h"
+extern "C" bool pc_overlay_open(void); extern "C" int osd_menu_is_open(void);
+static std::string quoted(const u8* p, size_t n) {
+    std::string r; r.reserve(n * 4 + 2); r += '"'; char b[8];
+    for (size_t i = 0; i < n; i++) { snprintf(b, sizeof b, "\\%03u", p[i]); r += b; }
+    return r += '"';
+}
+static std::string dev_script() {
+    static const char* f = getenv("UN_LUA_DEV"); static unsigned long long seen; if (!f) return "";
+    WIN32_FILE_ATTRIBUTE_DATA a; if (!GetFileAttributesExA(f, GetFileExInfoStandard, &a)) return "";
+    unsigned long long t = (unsigned long long)a.ftLastWriteTime.dwHighDateTime << 32 | a.ftLastWriteTime.dwLowDateTime; if (t == seen) return ""; seen = t;
+    std::string r; if (FILE* o = fopen(f, "rb")) { char b[4096]; size_t n; while ((n = fread(b, 1, sizeof b, o)) > 0) r.append(b, n); fclose(o); } return r;
+}
 HOOK(2282fb0) { if (dumpdir() && c->x[1]) dump("lua", c->x[3] ? (const char*)c->x[3] : "", (void*)c->x[1], c->x[2]); o_2282fb0(c); }
+HOOK(22813a0) {
+    const char* name = c->x[3] ? (const char*)c->x[3] : ""; const u8* p = (const u8*)c->x[1];
+    std::string t;                                   // must live until the call returns
+    if (p && !strcmp(name, "=unite!")) { printf("[lua] %.*s\n", (int)c->x[2], (const char*)p); fflush(stdout); t = "\n"; }      // a script's own log line
+    else if (p && !strcmp(name, "=unite?")) t = pc_overlay_open() || osd_menu_is_open() ? "return true" : "return false";   // is the L3 + R3 settings menu open?
+    else if (p && !strcmp(name, "=unite")) t = dev_script() + "\n";
+    else if (p && c->x[2] > 4 && p[0] == 0x1b && !strcmp(name, "@lua_GameLobbyNewPage")) {
+        t = "local f = load(" + quoted(p, c->x[2]) + ", '=lua_GameLobbyNewPage')\nlocal r = f(...)\nlocal ok, e = pcall(function(...) " + k_lua_lobby + "\nend, r)\n"
+            + (getenv("UN_LUA_DEV") ? std::string("pcall(function(...) ") + k_lua_dev + "\nend, r)\n" : "") +
+            "if not ok then load('lobby script: ' .. tostring(e), '=unite!') end\nreturn r";
+        printf("[lua] lobby screen: our script added\n");
+    }
+    if (!t.empty()) { c->x[1] = (u64)t.data(); c->x[2] = t.size(); c->x[4] = 0; }
+    o_22813a0(c);
+}
 // the game's own log calls (it drops most of them in a release build)
 static std::string arg(u64 o) {
     if (!o) return "null"; u64 k = *(u64*)o; const char* n = *(const char**)(k + 0x10); if (!strcmp(n, "String")) return cs(o).substr(0, 400);

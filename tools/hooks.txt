@@ -5,7 +5,8 @@
 5cf8b80 DebugLogHandler.LogException
 36f9f90 LMNLuaMgr.CustomLuaFileLoader
 21a6260 native AESDecryptBytes
-2282fb0 native luaL_loadbufferx
+2282fb0 native luaL_loadbuffer (wrapper, for dumping)
+22813a0 native luaL_loadbufferx
 3fc10c0 LogUtil.DebugForLogin
 3fc1120 LogUtil.SpecialLogForDebug
 3fc1270 LogUtil.Exception
