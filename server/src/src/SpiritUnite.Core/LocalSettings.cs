@@ -59,6 +59,8 @@ public static class LocalSettings
     public static void StampRanks(pbCOMDT_MULTROOMMEMBER_INFO members, int autoRank)
     {
         var humanCamp = members.CampMem.FirstOrDefault(camp => camp.CampClient != Game.Room.MatchRoom.JudgeCamp && camp.MemInfo.Any(member => member.MemberDetail?.MemberOfAcnt is not null))?.CampClient;
+        var player = members.CampMem.SelectMany(camp => camp.MemInfo).Select(member => member.MemberDetail?.MemberOfAcnt).FirstOrDefault(account => account is not null);
+        var level = player is null || Get("ai.opponents", "auto") != AdaptiveRank.Name ? autoRank : AdaptiveRank.Begin(player.Uid, player.MemberName, autoRank);
         foreach (var camp in members.CampMem)
         {
             var wish = Get(camp.CampClient == humanCamp ? "ai.allies" : "ai.opponents", "auto").ToLowerInvariant();
@@ -71,6 +73,7 @@ public static class LocalSettings
 
                 var single = Get($"ai.{(camp.CampClient == humanCamp ? "ally" : "opponent")}{seat + 1}", "").ToLowerInvariant();   // one seat set by hand
                 var rank = Array.IndexOf(Ranks, single) is >= 0 and var own ? own
+                    : wish == AdaptiveRank.Name ? AdaptiveRank.RankFor(level)
                     : wish == "random" ? Random.Shared.Next(Ranks.Length)
                     : Array.IndexOf(Ranks, wish) is >= 0 and var named ? named : autoRank;
                 if (On("ai.mixed", false) && single.Length == 0)

@@ -38,6 +38,8 @@ def server(folder, names=None):
     gone = items | set(HOLOWEAR); shops = {r['ShopID'] for r in load('pbShop') if r['ShopResID'] in gone}
     for n, key in (('pbPokemon_Base', 'PokemonId'), ('pbPokemon_Release', 'PokemonId'), ('pbPokemon_Avatar_Base', 'PokemonId'), ('pbStarRoadPokemon', 'PokemonId'),
                    ('pbAchievementBattleCondition', 'PokemonId'), ('pbAchievement', 'PokmonID')): drop(n, lambda r: r.get(key) == POKEMON)
+    for n, key in (('pbPeriodChallengeHero', 'PokemonID'), ('pbAdventureInfo', 'PokemonId')):       # the old events' mini-games
+        if os.path.exists(folder + n + '.json'): drop(n, lambda r: r.get(key) == POKEMON)
     drop('pbUnit_Base', lambda r: r['UnitId'] == UNIT); drop('pbTrainerPokemon', lambda r: r['PokemonUnitId'] == UNIT)
     drop('pbOutSideItem_Base', lambda r: r['OutSideItemId'] in items); drop('pbShop', lambda r: r['ShopID'] in shops)
     drop('pbContestant_Card_Decoration', lambda r: r['DecorationID'] == STICKER)

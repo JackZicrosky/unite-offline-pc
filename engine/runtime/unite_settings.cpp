@@ -19,6 +19,8 @@
 #include "pc_settings.h"
 namespace {
 const char* const V_RANK[] = {"auto", "beginner", "great", "expert", "veteran", "ultra", "master", "random", nullptr};
+const char* const V_RANK_OPP[] = {"auto", "adaptive", "beginner", "great", "expert", "veteran", "ultra", "master", "random", nullptr};
+const char* const N_RANK_OPP[] = {"Automatic (your rank)", "Adapts to you (close matches)", "Beginner", "Great", "Expert", "Veteran", "Ultra", "Master", "Random for each bot", nullptr};
 const char* const N_RANK[] = {"Automatic (your rank)", "Beginner", "Great", "Expert", "Veteran", "Ultra", "Master", "Random for each bot", nullptr};
 const char* const V_SEAT[] = {"", "beginner", "great", "expert", "veteran", "ultra", "master", nullptr};
 const char* const N_SEAT[] = {"Like the team", "Beginner", "Great", "Expert", "Veteran", "Ultra", "Master", nullptr};
@@ -51,7 +53,7 @@ const pc_setting k_rows[] = {
      nullptr, style_apply, style_now},
     {"ai.allies", "Bots", "Teams", "Your bot teammates", "How well your teammates play. Ranks differ in how often they look at the whole match, how far they look, which plays they know and how "
      "often they miss one. No rank gets stronger statistics. From the next match.", "auto", V_RANK, N_RANK, 0, 0, 0, 0, nullptr, nullptr, nullptr, nullptr},
-    {"ai.opponents", "Bots", "Teams", "Opponents", "How well the other team plays. From the next match.", "auto", V_RANK, N_RANK, 0, 0, 0, 0, nullptr, nullptr, nullptr, nullptr},
+    {"ai.opponents", "Bots", "Teams", "Opponents", "How well the other team plays. Adapts to you: stronger after you win, easier after you lose, a little at a time. From the next match.", "auto", V_RANK_OPP, N_RANK_OPP, 0, 0, 0, 0, nullptr, nullptr, nullptr, nullptr},
     {"ai.mixed", "Bots", "Teams", "Mixed teams", "Each bot may be one rank above or below its team's, as in real matches.", "0", V_OFF, N_OFF, 0, 0, 0, 0, nullptr, nullptr, nullptr, nullptr},
     {"ai.learning", "Bots", "Teams", "Bots get to know you", "Veteran bots and above remember your favourite Pokemon and pick against it. Kept in a small text file on this PC only; "
      "not used while friends play with you.", "1", V_ON, N_ON, 0, 0, 0, 0, nullptr, nullptr, nullptr, nullptr},

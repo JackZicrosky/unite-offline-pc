@@ -1,0 +1,27 @@
+// A message 1.17.2 has and the newer protocol this server was written for no longer does: how many of the Prize Machine's
+// free balls (the game calls them the "second anniversary gift") were collected. The numbers are in BallLotteryHandlers.
+syntax = "proto3";
+package pbprotocol;
+option csharp_namespace = "SpiritUnite.Packets.Messages";
+import "pb_protocol.proto";
+
+message pbSCSecondAnniversaryGiftStatusRsp {
+  pbResultInfo ResultInfo = 1;
+  int32 CurrNum = 2;
+}
+
+// Adventure in Zacian's Weald (MiniGameEventHandlers): where the die leads, and the Pokemon met there.
+message pbSCPokemonAdventureRollDiceRsp {
+  pbResultInfo ResultInfo = 1;
+  int32 NormalGoNum = 2;
+  int32 TrapGoNum = 3;
+  int32 NodePkmID = 4;
+  int32 MeetPkmNum = 5;
+  int32 Stage = 6;
+}
+
+message pbSCPokemonAdventureMeetRewardNtf {
+  int32 ActivityID = 1;
+  int32 NodePkmID = 2;
+  int32 MeetPkmNum = 3;
+}

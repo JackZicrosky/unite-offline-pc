@@ -74,11 +74,16 @@ HOOK(22813a0) {
     if (p && !strcmp(name, "=unite!")) { printf("[lua] %.*s\n", (int)c->x[2], (const char*)p); fflush(stdout); t = "\n"; }      // a script's own log line
     else if (p && !strcmp(name, "=unite?")) t = pc_overlay_open() || osd_menu_is_open() ? "return true" : "return false";   // is the L3 + R3 settings menu open?
     else if (p && !strcmp(name, "=unite")) t = dev_script() + "\n";
-    else if (p && c->x[2] > 4 && p[0] == 0x1b && !strcmp(name, "@lua_GameLobbyNewPage")) {
-        t = "local f = load(" + quoted(p, c->x[2]) + ", '=lua_GameLobbyNewPage')\nlocal r = f(...)\nlocal ok, e = pcall(function(...) " + k_lua_lobby + "\nend, r)\n"
-            + (getenv("UN_LUA_DEV") ? std::string("pcall(function(...) ") + k_lua_dev + "\nend, r)\n" : "") +
-            "if not ok then load('lobby script: ' .. tostring(e), '=unite!') end\nreturn r";
-        printf("[lua] lobby screen: our script added\n");
+    else if (p && c->x[2] > 4 && p[0] == 0x1b && name[0] == '@') {
+        const bool lobby = !strcmp(name, "@lua_GameLobbyNewPage"); const char* own = lobby ? k_lua_lobby : "";
+        for (auto& a : k_lua_added) if (!strcmp(name, a.script)) own = a.add;
+        if (*own) {
+            t = "local f = load(" + quoted(p, c->x[2]) + ", '=" + (name + 1) + "')\nlocal r = f(...)\n";
+            for (const char* add : { own, lobby ? k_lua_more : "", lobby && getenv("UN_LUA_DEV") ? k_lua_dev : "" })
+                if (*add) t += std::string("do local ok, e = pcall(function(...) ") + add + "\nend, r); if not ok then load('script: ' .. tostring(e), '=unite!') end end\n";
+            t += "return r";
+            printf("[lua] %s: our script added\n", name + 1);
+        }
     }
     if (!t.empty()) { c->x[1] = (u64)t.data(); c->x[2] = t.size(); c->x[4] = 0; }
     o_22813a0(c);

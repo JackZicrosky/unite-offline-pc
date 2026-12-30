@@ -1,17 +1,18 @@
 using Microsoft.Extensions.Logging;
 using SpiritUnite.Database.Repositories;
 using SpiritUnite.Databin;
+using SpiritUnite.Game.Activity;
 using SpiritUnite.Game.Role;
 using SpiritUnite.Packets.Messages;
 
 namespace SpiritUnite.Packets.Handlers.Activity;
 
-// Lucky Ice Pops (the game's "scratch card" activity, type 128). The official server kept the prize lists; the 1.17.2 data has only the
-// tasks that hand out ice pops. Here eating counts toward the event's milestones and the milestones can be claimed; every item is
-// open on this server anyway, so no random prize is drawn and no ice pop is taken away.
+// Lucky Ice Pops (the game's "scratch card" activity, type 128). The list of random prizes was only on the official server: here every
+// ice pop holds 20 Aeos coins. The milestones give the prizes of the game's own data.
 // Saved in RoleActivityExchange under negative ids that no real exchange uses: -(activity) holds the number eaten,
 // -(ClaimBase + activity % 1000 * 1000 + reward % 1000) marks a claimed milestone (its reward id in Notify).
 public sealed class ScratchCardHandlers(
+    MiniGames games,
     RoleInfoStore roles,
     GameData gameData,
     ActivityExchangeRepository repository,
@@ -29,19 +30,21 @@ public sealed class ScratchCardHandlers(
 
     private static int ClaimKey(int activityID, int rewardID) => -(ClaimBase + activityID % 1000 * 1000 + rewardID % 1000);
 
-    private static bool IsClaimKeyOf(int key, int activityID) =>
-        key <= -(ClaimBase + activityID % 1000 * 1000) && key >= -(ClaimBase + activityID % 1000 * 1000 + 999);
-
     [PacketHandler(eNetEventServerType.LobbyServer, PB_ENUM_CS_MSGID_DEF.PbCsidScratchCardGetInfoReq)]
     public async Task<GamePacket[]> OnGetInfoReq(GamePacket request)
     {
         var role = roles.Require(request.Uid);
         var states = await repository.LoadStatesAsync(role.GameUlongUID);
         var response = new pbSCScratchCardGetInfoRsp { ResultInfo = new pbResultInfo { ResultId = (int)PB_ENUM_RES_ERROR_CODE.PbErrCommonSucc } };
-        foreach (var activityID in ScratchActivities())
+        // the page only ever looks at the first entry: that has to be the event that is open now
+        foreach (var activityID in ScratchActivities().OrderBy(id => games.Open(PB_ENUM_RES_ACTIVITY_TYPE.PbResActivityTypeScratchCard, id) is null))
         {
-            var info = new pbCOMDT_SCRATCH_CARD_INFO { UsedTimesAll = states.TryGetValue(EatenKey(activityID), out var eaten) ? eaten.DoneCount : 0 };
-            info.RewardStatusList.AddRange(states.Where(state => IsClaimKeyOf(state.Key, activityID)).Select(state => state.Value.Notify));
+            // one status per milestone, in their order: 0 not reached, 1 can be claimed, 2 claimed
+            var list = gameData.ActivityBase.Rows.First(row => row.ActivityID == activityID).Parme[2];
+            var eaten = states.TryGetValue(EatenKey(activityID), out var state) ? state.DoneCount : 0;
+            var info = new pbCOMDT_SCRATCH_CARD_INFO { UsedTimesAll = eaten };
+            info.RewardStatusList.AddRange(gameData.ScratchCardUseReward.Rows.Where(row => row.ID == list).OrderBy(row => row.RewardID)
+                .Select(row => states.ContainsKey(ClaimKey(activityID, row.RewardID)) ? 2 : eaten >= row.NeedTimes ? 1 : 0));
             response.SratchCardInfoList.Add(new pbCSDT_SCRATCH_CARD_INFO { ActivityID = activityID, SratchCardInfo = info });
         }
 
@@ -53,34 +56,32 @@ public sealed class ScratchCardHandlers(
     {
         var use = pbCSScratchCardUseReq.Parser.ParseFrom(request.PkgData);
         var role = roles.Require(request.Uid);
-        var known = ScratchActivities().Contains(use.ActivityID);
         var times = Math.Clamp(use.UseTimes, 1, MaxUseTimes);
-        var result = known ? PB_ENUM_RES_ERROR_CODE.PbErrCommonSucc : PB_ENUM_RES_ERROR_CODE.PbErrScratchCardNotExit;
-        var eaten = known ? await repository.AddDoneCountAsync(role.GameUlongUID, EatenKey(use.ActivityID), times) : 0;
-        logger.LogInformation("Uid {Uid} eats {Times} lucky ice pops in activity {ActivityId}: {Result}, {Eaten} eaten", request.Uid, times, use.ActivityID, result, eaten);
         var reply = new ReplyList(request);
-        GamePacket? awardPacket = null;
-        if (known)
+        var result = PB_ENUM_RES_ERROR_CODE.PbErrScratchCardNotExit;
+        var eaten = 0;
+        await games.Gate.WaitAsync();
+        try
         {
-            // the reveal shows an award with the ice pop reason; one small Aeos coin prize a pop (shown only: the wallet is full anyway)
-            var award = new pbSCResourcesAwardNotify
+            if (games.Open(PB_ENUM_RES_ACTIVITY_TYPE.PbResActivityTypeScratchCard, use.ActivityID) is { } activity)
             {
-                ResultInfo = new pbResultInfo(),
-                AwardReason = (int)PB_ENUM_ENM_RESOURCE_CHG_REASON.PbEnmResourceChgReasonScratchcardAward,
-            };
-            for (var i = 0; i < times; i++)
-            {
-                award.ResourcesList.Add(new pbCOMDT_ONE_RESOURCE_AWARD_REPLACE_INFO
+                var pop = activity.Row.SpecialResID;
+                result = await games.BalanceAsync(role.GameUlongUID, pop) < times ? PB_ENUM_RES_ERROR_CODE.PbErrScratchCardNotEnough
+                    : await games.TradeAsync(role, use.ActivityID, [], PB_ENUM_ENM_RESOURCE_CHG_REASON.PbEnmResourceChgReasonScratchCardUse, reply, pop, times,
+                        Enumerable.Repeat((PrizeCoin, PrizeCount), times));
+                if (result == PB_ENUM_RES_ERROR_CODE.PbErrCommonSucc)
                 {
-                    FinallyAwardInfo = new pbCOMDT_ONE_RESOURCE_AWARD_INFO { ResID = PrizeCoin, ResCnt = PrizeCount, ResType = (int)PB_ENUM_RES_RESOURCES_TYPE.PbResResourcesCoin },
-                    OriginAwardInfo = new pbCOMDT_ONE_RESOURCE_AWARD_INFO(),
-                });
+                    eaten = await repository.AddDoneCountAsync(role.GameUlongUID, EatenKey(use.ActivityID), times);
+                }
             }
-
-            awardPacket = GamePacket.Create(PB_ENUM_CS_MSGID_DEF.PbScidResourcesAwardNotify, award);
-            reply.Add(awardPacket);
+        }
+        finally
+        {
+            games.Gate.Release();
         }
 
+        var known = result == PB_ENUM_RES_ERROR_CODE.PbErrCommonSucc;
+        logger.LogInformation("Uid {Uid} eats {Times} lucky ice pops in activity {ActivityId}: {Result}, {Eaten} eaten", request.Uid, times, use.ActivityID, result, eaten);
         reply.Add(PB_ENUM_CS_MSGID_DEF.PbScidScratchCardUseRsp, new pbSCScratchCardUseRsp
         {
             ResultInfo = new pbResultInfo { ResultId = (int)result },
@@ -96,25 +97,30 @@ public sealed class ScratchCardHandlers(
         var claim = pbCSScratchCardGetRewardReq.Parser.ParseFrom(request.PkgData);
         var role = roles.Require(request.Uid);
         var result = PB_ENUM_RES_ERROR_CODE.PbErrCommonSucc;
-        if (!ScratchActivities().Contains(claim.ActivityID))
+        var reply = new ReplyList(request);
+        await games.Gate.WaitAsync();
+        try
         {
-            result = PB_ENUM_RES_ERROR_CODE.PbErrScratchCardNotExit;
-        }
-        else
-        {
+            var list = games.Open(PB_ENUM_RES_ACTIVITY_TYPE.PbResActivityTypeScratchCard, claim.ActivityID)?.Row.Parme[2];
+            var prize = list is null ? null : gameData.ScratchCardUseReward.Rows.FirstOrDefault(row => row.ID == list && row.RewardID == claim.RewardID);
             var states = await repository.LoadStatesAsync(role.GameUlongUID);
-            if (states.ContainsKey(ClaimKey(claim.ActivityID, claim.RewardID)))
+            var key = ClaimKey(claim.ActivityID, claim.RewardID);
+            result = prize is null ? PB_ENUM_RES_ERROR_CODE.PbErrScratchCardNotExit
+                : states.ContainsKey(key) ? PB_ENUM_RES_ERROR_CODE.PbErrScratchCardAlreadyGetCard
+                : (states.TryGetValue(EatenKey(claim.ActivityID), out var eaten) ? eaten.DoneCount : 0) < prize.NeedTimes ? PB_ENUM_RES_ERROR_CODE.PbErrScratchCardCanNotGetCard
+                : await games.TradeAsync(role, claim.ActivityID, [prize.DropID], PB_ENUM_ENM_RESOURCE_CHG_REASON.PbEnmResourceChgReasonActivityexchange, reply);
+            if (result == PB_ENUM_RES_ERROR_CODE.PbErrCommonSucc)
             {
-                result = PB_ENUM_RES_ERROR_CODE.PbErrScratchCardAlreadyGetCard;
+                await repository.AddDoneCountAsync(role.GameUlongUID, key, 1);
             }
-            else
-            {
-                await repository.AddDoneCountAsync(role.GameUlongUID, ClaimKey(claim.ActivityID, claim.RewardID), 1);
-                await repository.SaveNotifyAsync(role.GameUlongUID, ClaimKey(claim.ActivityID, claim.RewardID), claim.RewardID);
-            }
+        }
+        finally
+        {
+            games.Gate.Release();
         }
 
         logger.LogInformation("Uid {Uid} claims lucky ice pop milestone {RewardId} in activity {ActivityId}: {Result}", request.Uid, claim.RewardID, claim.ActivityID, result);
-        return [request.Reply(PB_ENUM_CS_MSGID_DEF.PbScidScratchCardGetRewardRsp, new pbSCScratchCardGetRewardRsp { ResultInfo = new pbResultInfo { ResultId = (int)result } })];
+        reply.Add(PB_ENUM_CS_MSGID_DEF.PbScidScratchCardGetRewardRsp, new pbSCScratchCardGetRewardRsp { ResultInfo = MiniGames.Result(result) });
+        return reply.ToArray();
     }
 }

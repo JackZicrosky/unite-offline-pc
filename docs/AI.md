@@ -47,6 +47,11 @@ Against equal bots without it (Master, 4v4, both map sides equally) it won 30 of
 
 What did not help stays out: scoring at an undefended goal, defending, objectives as they come, fighting with the numbers, a last-two-minutes rush, a crew for the early objectives (-216 +- 95) and saving points before 8:00 (-137 +- 95). Earlier versions built from those won no more than they lost. Preparing for a known player's path is out too, because the tests cannot measure it.
 
+**Opponents that adapt (F10 > Bots > Opponents > "Adapts to you (close matches)", off by default).** The other team's strength follows your results. It is a level from 0 (every opponent a Beginner bot) to
+5 (all Master); in between the team is a mix: at 3.4 each bot has a 40 % chance of the higher of the two ranks. It starts at your own rank. A narrow win or loss moves it by 0.2, a runaway result (three quarters of all points or more) by up to one whole
+rank. Only matches against a team made of bots count, custom rooms never do. The level is kept per trainer in `bot-level.txt` beside the settings; deleting the file starts over. In a simulation it settles at the player's strength with about half
+of the matches won; somebody weaker than Beginner bots still wins 42 %, and somebody clearly stronger than Master bots keeps winning, because there is nothing above Master. In the game itself it was confirmed in one ranked match (a 380-517 loss moved it from 5 to 4.69), not over a long series.
+
 **Adapting to the player (tried, off).** The bots can recognise a player who fights a lot, farms, falls behind or gets caught alone, and answer it. Measured in December 2026 with one Master bot standing in for
 the player (fighter, farmer or objective player), rules for passing fixed before the first match:
 

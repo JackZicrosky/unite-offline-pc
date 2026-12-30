@@ -42,7 +42,17 @@ diff --git a/src/SpiritUnite.Core/Server.cs b/src/SpiritUnite.Core/Server.cs
          builder.Services.AddSingleton<LobbyRoles>();
          builder.Services.AddSingleton<RelayRoles>();
          builder.Services.AddSingleton<LwipTickets>();
-@@ -423,6 +427,7 @@ public static class Server
+@@ -345,6 +349,9 @@ public static class Server
+         builder.Services.AddSingleton<TowerDefenseManager>();
+         builder.Services.AddSingleton<MegaEvolutionRepository>();
+         builder.Services.AddSingleton<MegaEvolutionManager>();
++        builder.Services.AddSingleton<MiniGames>();
++        builder.Services.AddSingleton<MiniGameTasks>();
++        builder.Services.AddSingleton<EventMissionRecorder>();
+         builder.Services.AddSingleton<EventBattleRecorder>();
+         builder.Services.AddSingleton<GuildActivityTasks>();
+         builder.Services.AddSingleton<GuildManager>();
+@@ -423,6 +430,7 @@ public static class Server
          builder.Services.AddSingleton<AdminReports>();
          builder.Services.AddSingleton<AdminSquads>();
          builder.Services.AddSingleton<AdminGiveAll>();
@@ -50,7 +60,7 @@ diff --git a/src/SpiritUnite.Core/Server.cs b/src/SpiritUnite.Core/Server.cs
          builder.Services.AddSingleton<RoomManager>();
          builder.Services.AddSingleton<RoomInvites>();
          builder.Services.AddSingleton<MatchScheduler>();
-@@ -430,6 +435,7 @@ public static class Server
+@@ -430,6 +438,7 @@ public static class Server
          builder.Services.AddSingleton<SettleTeamPresence>();
          builder.Services.AddSingleton<RoomMicTips>();
          builder.Services.AddSingleton<ActivityRewardNotices>();
@@ -71,6 +81,136 @@ diff --git a/src/SpiritUnite.Core/Battle/BattleDesk.cs b/src/SpiritUnite.Core/Ba
      public DeskPlayer? FindPlayer(int objId) => Players.FirstOrDefault(player => player.ObjId == objId);
  
      public DeskPlayer? FindHuman(ulong uid) => Players.FirstOrDefault(player => !player.IsNpc && player.Uid == uid);
+diff --git a/src/SpiritUnite.Core/Battle/BattleSettlement.cs b/src/SpiritUnite.Core/Battle/BattleSettlement.cs
+--- a/src/SpiritUnite.Core/Battle/BattleSettlement.cs
++++ b/src/SpiritUnite.Core/Battle/BattleSettlement.cs
+@@ -348,7 +348,7 @@ public sealed class BattleSettlement
+         var rankedSettlement = checkpoint.RankedPlan is { } rankedPlan
+             ? journalEntry is not null
+                 ? await ranked.SettleAsync(uid, rankedPlan, journalEntry)
+-                : await ranked.SettleAsync(uid, BuildRankedBattle(result, hangupType), settledAt: now)
++                : await ranked.SettleAsync(uid, await BuildRankedBattleAsync(result, hangupType), settledAt: now)
+             : null;
+         var countsBattle = !IsCustomBattle(result) && !result.QuitByExitButton;
+         var recoversCredit = !result.QuitByExitButton && hangupType == PB_ENUM_ENM_HANGUP_TYPE.PbEnmHangupTypeNone;
+@@ -390,10 +390,22 @@ public sealed class BattleSettlement
+             }
+         }
+ 
+-        var eventBattlePushes = journalEntry is not null && checkpoint.EventPlan is { } eventPlan
+-            ? await eventBattles.ApplySettlementAsync(journalEntry, eventPlan)
+-            : !countsBattle ? []
+-            : await eventBattles.RecordAsync(role, plan.Won, result.Desk.DeskInfo.MapId, pokemonIdByHeroID.GetValueOrDefault(plan.HeroID));
++        if (countsBattle && IsMatch(result) && !result.IsDraw && LocalSettings.Get("ai.opponents", "auto") == AdaptiveRank.Name
++            && result.Desk.Players.Where(player => player.CampClient != result.Human.CampClient).All(player => player.IsNpc))
++        {
++            var (own, other) = PointsOf(result);
++            var (before, after) = AdaptiveRank.Record(uid, role.InGameUsrName, plan.Won, own, other);
++            logger.LogInformation("Opponents of uid {Uid} adapt: {Own} to {Other} points, level {Before} -> {After} (0 Beginner, 5 Master)", uid, own, other, before, after);
++        }
++
++        var playedPokemon = pokemonIdByHeroID.GetValueOrDefault(plan.HeroID);
++        GamePacket[] eventBattlePushes =
++        [
++            .. countsBattle ? await eventBattles.CountForMiniGamesAsync(role, plan.Won, playedPokemon, IsRankedMatch(result)) : [],
++            .. journalEntry is not null && checkpoint.EventPlan is { } eventPlan ? await eventBattles.ApplySettlementAsync(journalEntry, eventPlan)
++                : countsBattle ? await eventBattles.RecordAsync(role, plan.Won, result.Desk.DeskInfo.MapId, playedPokemon)
++                : [],
++        ];
+ 
+         var hangupPenalty = !result.QuitByExitButton && hangupType != PB_ENUM_ENM_HANGUP_TYPE.PbEnmHangupTypeNone
+             ? await credit.PenalizeHangupAsync(uid, BuildCreditReduceBattle(result), hangupType, journalEntry, checkpoint.CreditPlan)
+@@ -546,7 +558,7 @@ public sealed class BattleSettlement
+         var tenGamesPlan = await tenGamesBattles.PrepareSettlementAsync(BuildTenGamesBattle(result), result.Desk.SettlementID, now);
+         var creditPlan = credit.PrepareSettlement(result.Desk.DeskInfo.MapId, result.Desk.DeskInfo.ManMachine == CpuMatch.ManMachine, hangupType, now);
+         var rankedPlan = IsRankedMatch(result)
+-            ? await ranked.PrepareSettlementAsync(uid, BuildRankedBattle(result, hangupType), now)
++            ? await ranked.PrepareSettlementAsync(uid, await BuildRankedBattleAsync(result, hangupType), now)
+             : null;
+         var preparedPlan = Plan(role, result, route, knownStarNum, newbieBenefitActive, hangupType, weekReward, energyUnlocked, expMultiBuff);
+         var projectedRole = role.CreateProgressSnapshot();
+@@ -812,13 +824,16 @@ public sealed class BattleSettlement
+         return hangupType;
+     }
+ 
+-    private RankedBattle BuildRankedBattle(BattleResult result, PB_ENUM_ENM_HANGUP_TYPE hangupType) => new(
++    private async Task<RankedBattle> BuildRankedBattleAsync(BattleResult result, PB_ENUM_ENM_HANGUP_TYPE hangupType) => new RankedBattle(
+         result.Won,
+         result.IsDraw,
+         rankPointMedals.Award(BuildRankMedalPlayers(result), result.Human.ObjId),
+         hangupType,
+         credit.HangupIncomeReduceRatioOf(hangupType),
+-        credit.HangupIncomeReduceRatioOf(FindCampmateHangupType(result)));
++        credit.HangupIncomeReduceRatioOf(FindCampmateHangupType(result)))
++    {
++        TeamUpBonus = hangupType == PB_ENUM_ENM_HANGUP_TYPE.PbEnmHangupTypeNone && await eventBattles.HasTeamUpBonusAsync(result.Human.Uid),
++    };
+ 
+     private PB_ENUM_ENM_HANGUP_TYPE FindCampmateHangupType(BattleResult result)
+     {
+@@ -1104,12 +1119,61 @@ public sealed class BattleSettlement
+             [
+                 .. statistic?.ReportConditionList.Select(report => new BattleReportCondition(report.ConditionType, report.Value)) ?? [],
+             ],
++            Details = BuildBattleTaskDetails(result, statistic, heldItemIDs),
++        };
++    }
++
++    // The points of both teams, from what every player scored.
++    private static (int Own, int Other) PointsOf(BattleResult result)
++    {
++        var campOfObj = result.Desk.Players.GroupBy(player => player.ObjId).ToDictionary(group => group.Key, group => group.First().CampClient);
++        int ScoreOf(bool ownTeam) => result.Gameover.AcntInfo
++            .Where(info => campOfObj.TryGetValue(info.AcntObjID, out var camp) && (camp == result.Human.CampClient) == ownTeam)
++            .Sum(info => Math.Max(0, info.CommonData?.PokemonData?.PokemonBattleStatistic?.GetScoreCnt ?? 0));
++        return (ScoreOf(ownTeam: true), ScoreOf(ownTeam: false));
++    }
++
++    private BattleTaskDetails BuildBattleTaskDetails(BattleResult result, pbCOMDT_POKEMON_BATTLE_STATISTIC? statistic, int[] heldItemIDs)
++    {
++        var basic = statistic?.BaseStatistic;
++        var scene = basic?.SceneInteractionInfo;
++        var mvp = ComputeMvp(result);
++        var (ownPoints, otherPoints) = PointsOf(result);
++        return new BattleTaskDetails
++        {
++            At = clock.GetUtcNow(),
++            Mvp = mvp.WinMvpObjID == result.Human.ObjId || mvp.LoseMvpObjID == result.Human.ObjId,
++            Lead = ownPoints - otherPoints,
++            Difficulty = result.Desk.DeskInfo.TrainerDifficultyLevel,
++            Goals = Math.Max(0, statistic?.ScoreCnt ?? 0),
++            GoalsWithAllies = Math.Max(0, statistic?.ScoreCnt ?? 0),       // the result does not say who else stood there
++            Damage = Math.Max(0, basic?.Damage ?? 0),
++            Healing = Math.Max(0, basic?.Cure ?? 0),
++            PickedUpScore = Math.Max(0, basic?.WrestScore ?? 0),
++            FastKills = Math.Max(0, basic?.KillCntSpeedUpStateEnemy ?? 0),
++            RecoverBerries = Math.Max(0, scene?.PickRecoverBerry ?? 0),
++            MoveBerries = Math.Max(0, scene?.PickMoveBerry ?? 0),
++            ConveyorSeconds = Math.Max(0, scene?.SecondsMoveOnTransport ?? 0),
++            SpringBoards = Math.Max(0, scene?.SpringBoardUseCnt ?? 0),
++            Pumpkins = Math.Max(0, scene?.TransformPumpkinCnt ?? 0),
++            PumpkinHits = Math.Max(0, scene?.PumpkinCollideCnt ?? 0),
++            FoundItems = Math.Max(0, scene?.GetOneTimeTrainerItemCnt ?? 0),
++            UsedItems = Math.Max(0, scene?.UseOneTimeTrainerItemCnt ?? 0),
++            CaughtKills = Math.Max(0, statistic?.UseCatchPokemonKillCnt ?? 0),
++            HeldItemIDs = heldItemIDs,
++            AllPokemonIDs = [.. result.Desk.Players.Select(player => PokemonIdOf(player.ChosenHeroID))],
++            Signals = (scene?.SignalList ?? []).GroupBy(signal => signal.ID).ToDictionary(group => group.Key, group => group.Sum(signal => signal.SendCnt)),
++            Caught = (statistic?.CatchPokemonList ?? []).GroupBy(caught => caught.CatchPokemonId).ToDictionary(group => group.Key, group => group.Sum(caught => caught.Count)),
+         };
+     }
+ 
+     private int PokemonIdOf(int heroID) => pokemonIdByHeroID.GetValueOrDefault(heroID, NoPokemon);
+ 
+-    private async Task<bool> PlayedWithFriendAsync(BattleResult result) => (await FindTeammateFriendUidsAsync(result)).Length > 0;
++    // A team of only bots stands in for friends: alone against the computer, missions "with a friend" could never be done.
++    private async Task<bool> PlayedWithFriendAsync(BattleResult result) =>
++        result.Desk.CampOf(result.Human.CampClient).Count() > 1
++        && (result.Desk.CampOf(result.Human.CampClient).All(player => player.IsNpc || player.Uid == result.Human.Uid)
++            || (await FindTeammateFriendUidsAsync(result)).Length > 0);
+ 
+     private async Task<ulong[]> FindTeammateFriendUidsAsync(BattleResult result)
+     {
 diff --git a/src/SpiritUnite.Core/Battle/DeskManager.cs b/src/SpiritUnite.Core/Battle/DeskManager.cs
 --- a/src/SpiritUnite.Core/Battle/DeskManager.cs
 +++ b/src/SpiritUnite.Core/Battle/DeskManager.cs
@@ -736,7 +876,16 @@ diff --git a/src/SpiritUnite.Core/Database/Repositories/RoleRepository.cs b/src/
 diff --git a/src/SpiritUnite.Core/Database/Repositories/TenGamesRepository.cs b/src/SpiritUnite.Core/Database/Repositories/TenGamesRepository.cs
 --- a/src/SpiritUnite.Core/Database/Repositories/TenGamesRepository.cs
 +++ b/src/SpiritUnite.Core/Database/Repositories/TenGamesRepository.cs
-@@ -424,6 +424,14 @@ public sealed class TenGamesRepository(DataOptions options)
+@@ -298,6 +298,8 @@ public sealed class TenGamesRepository(DataOptions options)
+         await using var transaction = await database.BeginTransactionAsync();
+         foreach (var team in teams)
+         {
++            // the calendar goes round, so a team can play the same cup again: its newest result stays (the members go with the old one)
++            await database.GetTable<TenGamesHistory>().Where(old => old.GamesId == gamesId && old.TeamID == team.History.TeamID).DeleteAsync();
+             await database.InsertAsync(team.History);
+             foreach (var memberUid in team.MemberUids)
+             {
+@@ -424,6 +426,14 @@ public sealed class TenGamesRepository(DataOptions options)
          return await GuildRepository.ApplyRoleRewardAsync(database, transaction, gameUlongUID, buyTime, cost);
      }
  
@@ -751,6 +900,34 @@ diff --git a/src/SpiritUnite.Core/Database/Repositories/TenGamesRepository.cs b/
      private static Task<int> DeleteInvitesOfRoleAsync(DataConnection database, ulong gameUlongUID) =>
          database.GetTable<TenGamesTeamInvite>().Where(invite => invite.GameUlongUID == gameUlongUID).DeleteAsync();
  
+diff --git a/src/SpiritUnite.Core/Database/Repositories/WalletRepository.cs b/src/SpiritUnite.Core/Database/Repositories/WalletRepository.cs
+--- a/src/SpiritUnite.Core/Database/Repositories/WalletRepository.cs
++++ b/src/SpiritUnite.Core/Database/Repositories/WalletRepository.cs
+@@ -64,11 +64,22 @@ public sealed class WalletRepository(DataOptions options)
+             () => new RoleCoin { GameUlongUID = gameUlongUID, CoinID = coinID, CoinVal = amount },
+             saved => new RoleCoin { CoinVal = saved.CoinVal + amount });
+ 
+-    internal static async Task<bool> TryDebitAsync(DataConnection database, ulong gameUlongUID, int coinID, long amount) =>
+-        await database.GetTable<RoleCoin>()
++    /// <summary>Told about every payment (uid, coin, amount).</summary>
++    internal static event Action<ulong, int, long>? Spent;
++
++    internal static async Task<bool> TryDebitAsync(DataConnection database, ulong gameUlongUID, int coinID, long amount)
++    {
++        var paid = await database.GetTable<RoleCoin>()
+             .Where(coin => coin.GameUlongUID == gameUlongUID && coin.CoinID == coinID && coin.CoinVal >= amount)
+             .Set(coin => coin.CoinVal, coin => coin.CoinVal - amount)
+             .UpdateAsync() == 1;
++        if (paid && amount > 0)
++        {
++            Spent?.Invoke(gameUlongUID, coinID, amount);
++        }
++
++        return paid;
++    }
+ 
+     internal static Task<long> ReadCoinValAsync(DataConnection database, ulong gameUlongUID, int coinID) =>
+         database.GetTable<RoleCoin>()
 diff --git a/src/SpiritUnite.Core/Databin/GameData.cs b/src/SpiritUnite.Core/Databin/GameData.cs
 --- a/src/SpiritUnite.Core/Databin/GameData.cs
 +++ b/src/SpiritUnite.Core/Databin/GameData.cs
@@ -788,7 +965,66 @@ diff --git a/src/SpiritUnite.Core/Databin/GameData.cs b/src/SpiritUnite.Core/Dat
          TenGamesBPActivityReward = LoadRecords<pbTenGamesBPActivityReward>(row => pbTenGamesBPActivityReward.Key(row.ActivityID, row.Seq));
          PredictionTime = LoadRecords<pbPredictionTime>(row => row.PredictionStatge);
          IntimacySetting = LoadRecords<pbIntimacySetting>(row => row.ID);
-@@ -293,6 +313,14 @@ public sealed class GameData
+@@ -161,9 +181,58 @@ public sealed class GameData
+         OutSideItemRedDot = LoadRecords<pbOutSideItemRedDot>(row => row.OutSideItemType);
+         DailyUniqGroup = LoadRecords<pbDailyUniqGroup>(row => row.TaskID);
+         IntimacyLevel = LoadRecords<pbIntimacyLevel>(row => row.Level);
++        LightChristmasTreeActivity = LoadRecords<pbLightChristmasTreeActivity>(row => row.ProcessID);
++        SnowDrop = LoadRecords<pbSnowDrop>(row => Pair(row.ActivityID, row.SeqID));
++        SnowLoginReward = LoadRecords<pbSnowLoginReward>(row => Pair(row.ActivityID, row.SeqID));
++        SkyCityDraw = LoadRecords<pbSkyCityDraw>(row => row.ID);
++        MonopolyActivity = LoadRecords<pbMonopolyActivity>(row => row.ActivityID);
++        MonopolyNode = LoadRecords<pbMonopolyNode>(row => row.NodeID);
++        MonopolyRegion = LoadRecords<pbMonopolyRegion>(row => row.Index);
++        MonopolyFixedTask = LoadRecords<pbMonopolyFixedTask>(row => row.TaskID);
++        MonopolyRandomTask = LoadRecords<pbMonopolyRandomTask>(row => row.TaskID);
++        MonopolyTaskDifficulty = LoadRecords<pbMonopolyTaskDifficulty>(row => row.ActivityID);
++        MonopolyDiceReset = LoadRecords<pbMonopolyDiceReset>(row => Pair(row.ActivityID, row.ResetCnt));
++        HeavenTrainActivityReward = LoadRecords<pbHeavenTrainActivityReward>(row => Pair(row.ActivityID, row.Seq));
++        ActivityHeavenTrainerRandom = LoadRecords<pbActivityHeavenTrainerRandom>(row => row.ActivityID);
++        PeriodChallengeHero = LoadRecords<pbPeriodChallengeHero>(row => Pair(row.ActivityID, row.PokemonID));
++        PeriodChallengeOption = LoadRecords<pbPeriodChallengeOption>(row => row.ActivityID);
++        AdventureInfo = LoadRecords<pbAdventureInfo>(row => row.PokemonId);
++        AdventureAchievement = LoadRecords<pbAdventureAchievement>(row => row.ID);
++        ActivityMultiStage = LoadRecords<pbActivityMultiStage>(row => Pair(row.ActivityID, row.StageID));
++        SpecialActivity = LoadRecords<pbSpecialActivity>(row => row.ActivityID);
++        ActivityLoginReward = LoadRecords<pbActivity_LoginReward>(row => row.ActivityID);
++        WatchAndWinBigReward = LoadRecords<pbWatchAndWinBigReward>(row => Pair(row.ActivityID, row.Reward));
++        WatchAndWinBigTime = LoadRecords<pbWatchAndWinBigTime>(row => Pair(row.ActivityID, row.Statge));
++        ScratchCardUseReward = LoadRecords<pbScratchCardUseReward>(row => Pair(row.ID, row.RewardID));
+         DefaultLobbyBgId = FindDefaultLobbyBgId(LobbyBg);
+     }
+ 
++    public DatabinTable<pbLightChristmasTreeActivity> LightChristmasTreeActivity { get; }
++    public DatabinTable<pbSnowDrop> SnowDrop { get; }
++    public DatabinTable<pbSnowLoginReward> SnowLoginReward { get; }
++    public DatabinTable<pbSkyCityDraw> SkyCityDraw { get; }
++    public DatabinTable<pbMonopolyActivity> MonopolyActivity { get; }
++    public DatabinTable<pbMonopolyNode> MonopolyNode { get; }
++    public DatabinTable<pbMonopolyRegion> MonopolyRegion { get; }
++    public DatabinTable<pbMonopolyFixedTask> MonopolyFixedTask { get; }
++    public DatabinTable<pbMonopolyRandomTask> MonopolyRandomTask { get; }
++    public DatabinTable<pbMonopolyTaskDifficulty> MonopolyTaskDifficulty { get; }
++    public DatabinTable<pbMonopolyDiceReset> MonopolyDiceReset { get; }
++    public DatabinTable<pbHeavenTrainActivityReward> HeavenTrainActivityReward { get; }
++    public DatabinTable<pbActivityHeavenTrainerRandom> ActivityHeavenTrainerRandom { get; }
++    public DatabinTable<pbPeriodChallengeHero> PeriodChallengeHero { get; }
++    public DatabinTable<pbPeriodChallengeOption> PeriodChallengeOption { get; }
++    public DatabinTable<pbAdventureInfo> AdventureInfo { get; }
++    public DatabinTable<pbAdventureAchievement> AdventureAchievement { get; }
++    public DatabinTable<pbActivityMultiStage> ActivityMultiStage { get; }
++    public DatabinTable<pbSpecialActivity> SpecialActivity { get; }
++    public DatabinTable<pbActivity_LoginReward> ActivityLoginReward { get; }
++    public DatabinTable<pbWatchAndWinBigReward> WatchAndWinBigReward { get; }
++    public DatabinTable<pbWatchAndWinBigTime> WatchAndWinBigTime { get; }
++    public DatabinTable<pbScratchCardUseReward> ScratchCardUseReward { get; }
++
++    private static long Pair(int first, int second) => ((long)first << 32) | (uint)second;
++
+     public DatabinTable<pbCreateRoleShowAvatar> CreateRoleShowAvatar { get; }
+     public DatabinTable<pbDefaultAvatarItem> DefaultAvatarItem { get; }
+     public DatabinTable<pbRoleImage> RoleImage { get; }
+@@ -293,6 +362,14 @@ public sealed class GameData
      public DatabinTable<pbTenGames> TenGames { get; }
      public DatabinTable<pbTenGamesRankReward> TenGamesRankReward { get; }
      public DatabinTable<pbTenGamesBPActivityOption> TenGamesBPActivityOption { get; }
@@ -841,7 +1077,50 @@ diff --git a/src/SpiritUnite.Core/Game/Activity/ActivityExchangeManager.cs b/src
 diff --git a/src/SpiritUnite.Core/Game/Activity/ActivityManager.cs b/src/SpiritUnite.Core/Game/Activity/ActivityManager.cs
 --- a/src/SpiritUnite.Core/Game/Activity/ActivityManager.cs
 +++ b/src/SpiritUnite.Core/Game/Activity/ActivityManager.cs
-@@ -603,6 +603,11 @@ public sealed partial class ActivityManager(
+@@ -18,6 +18,8 @@ public sealed partial class ActivityManager(
+     RoleRepository roleRepository,
+     EeveeChallengeRepository eeveeChallenges,
+     EeveeChallengePool eeveePool,
++    MiniGameTasks miniGameTasks,
++    GuildRepository guilds,
+     BagManager bag,
+     AccountManager accounts,
+     GameData gameData,
+@@ -108,6 +110,14 @@ public sealed partial class ActivityManager(
+     public Task<ActivityBattleProgress> RecordConditionAsync(LMNRoleInfo role, PB_ENUM_RES_CONDITION_ID conditionId, int delta) =>
+         RecordProgressAsync(role, conditionId.ToString(), (task, now) => FindConditionIncrement(task, conditionId, delta, now));
+ 
++    /// <summary>Coins or gems spent, anywhere: missions "use a total of ... during the event".</summary>
++    public Task<ActivityBattleProgress> RecordSpendingAsync(LMNRoleInfo role, int coinID, long amount) =>
++        RecordProgressAsync(role, "spending", (task, now) => task.Task.FinishCondition
++            .Select((condition, index) => (condition, index))
++            .Where(pair => pair.condition.ID == (int)PB_ENUM_RES_CONDITION_ID.PbResConditionIdConsumeCoupons ? coinID == CoinID.Coupons
++                : pair.condition.ID == (int)PB_ENUM_RES_CONDITION_ID.PbResConditionIdCostResId && pair.condition.ParamA.Contains(coinID))
++            .Select(pair => new TaskProcessIncrement(task.Task.TaskID, FindPeriodStart(task, now).ToUnixTimeSeconds(), (int)Math.Min(amount, int.MaxValue), pair.condition.TargetProcess, pair.index)));
++
+     private async Task<ActivityBattleProgress> RecordProgressAsync(
+         LMNRoleInfo role,
+         string progressSource,
+@@ -170,7 +180,8 @@ public sealed partial class ActivityManager(
+ 
+     private async Task<ActiveActivityTask[]> FindRoleTasksAsync(LMNRoleInfo role, DateTimeOffset now)
+     {
+-        var openEeveeChallenges = schedule.FindActive(now)
++        var open = schedule.FindActive(now);
++        var openEeveeChallenges = open
+             .Where(activity => activity.Row.ActivityType == (int)PB_ENUM_RES_ACTIVITY_TYPE.PbResActivityTypeEeveeChallenge)
+             .ToDictionary(activity => activity.Row.ActivityID);
+         var drawnEeveeTasks = openEeveeChallenges.Count == 0
+@@ -178,7 +189,7 @@ public sealed partial class ActivityManager(
+             : (await eeveeChallenges.FindAsync(role.GameUlongUID))
+                 .Where(period => period.EeveeID != EeveeChallengeManager.NoEevee && openEeveeChallenges.ContainsKey(period.ActivityID))
+                 .SelectMany(period => FindDrawnEeveeTasks(openEeveeChallenges[period.ActivityID], period));
+-        return [.. schedule.FindActiveTasks(now).Concat(drawnEeveeTasks).DistinctBy(task => task.Task.TaskID)];
++        return [.. (await miniGameTasks.ApplyAsync(role.GameUlongUID, open, schedule.FindActiveTasks(now), now)).Concat(drawnEeveeTasks).DistinctBy(task => task.Task.TaskID)];
+     }
+ 
+     private IEnumerable<ActiveActivityTask> FindDrawnEeveeTasks(ScheduledActivity activity, EeveeChallengePeriod period)
+@@ -603,6 +614,11 @@ public sealed partial class ActivityManager(
                  items.Add(lobbyBg);
                  awards.Add(lobbyBg.ToAwardReplaceInfo());
              }
@@ -853,6 +1132,91 @@ diff --git a/src/SpiritUnite.Core/Game/Activity/ActivityManager.cs b/src/SpiritU
              else if (bag.CreateOutSideItemGrant(drop.ResID, drop.ResNum) is { } bagGrant)
              {
                  bagGrants.Add(bagGrant);
+@@ -639,7 +655,31 @@ public sealed partial class ActivityManager(
+             storedProcesses,
+             RoleProfile.GetLevel(gameData, role),
+             roleCreateTime,
+-            bindingAccount);
++            bindingAccount,
++            await BuildStateMeasureAsync(role, tasks));
++    }
++
++    // Goals about what the trainer has rather than does; without the matching missions nothing is looked up.
++    private async Task<Func<pbFinishCondition, DateOnly[], int>> BuildStateMeasureAsync(LMNRoleInfo role, IReadOnlyCollection<ActiveActivityTask> tasks)
++    {
++        var needed = tasks.SelectMany(task => task.Task.FinishCondition).Where(EventMissionGoals.IsState).Select(condition => (PB_ENUM_RES_CONDITION_ID)condition.ID).ToHashSet();
++        var inGuild = needed.Contains(PB_ENUM_RES_CONDITION_ID.PbResConditionIdJoinGuild) && await guilds.FindMemberAsync(role.GameUlongUID) is not null;
++        var pokemon = needed.Count == 0 ? [] : role.GetOwnedPokemonIds();
++        var items = needed.Count == 0 ? [] : role.GetOwnedItems();
++        return (condition, loginDays) => (PB_ENUM_RES_CONDITION_ID)condition.ID switch
++        {
++            PB_ENUM_RES_CONDITION_ID.PbResConditionIdOwnResPokemon => pokemon.Length,
++            PB_ENUM_RES_CONDITION_ID.PbResConditionIdPokemonHaveSpecialPaster => condition.ParamD.Count(id => role.OwnsItem(RoleItemType.Paster, id)),
++            PB_ENUM_RES_CONDITION_ID.PbResConditionIdOwnResPaster => items.Count(item => item.ItemType == RoleItemType.Paster),
++            PB_ENUM_RES_CONDITION_ID.PbResConditionIdOwnResId => items.Count(item => condition.ParamA.Contains(item.ItemId)) + pokemon.Count(condition.ParamA.Contains),
++            PB_ENUM_RES_CONDITION_ID.PbResConditionIdJoinGuild => inGuild ? CompletedOnce : NotCompleted,
++            PB_ENUM_RES_CONDITION_ID.PbResConditionIdLimittimeLogin => EventMissionGoals.LoggedInDuring(condition, loginDays) ? condition.TargetProcess : NotCompleted,
++            PB_ENUM_RES_CONDITION_ID.PbResConditionIdEverydayLimittimelogin => condition.TargetProcess,      // whatever the hour
++            PB_ENUM_RES_CONDITION_ID.PbResConditionIdCumulativePay or PB_ENUM_RES_CONDITION_ID.PbResConditionIdCouponsFillValue
++                or PB_ENUM_RES_CONDITION_ID.PbResConditionIdRechargeFirst or PB_ENUM_RES_CONDITION_ID.PbResConditionIdRechargePresent
++                or PB_ENUM_RES_CONDITION_ID.PbResConditionIdRegisterPhoneNumber => condition.TargetProcess,         // nothing is sold here
++            _ => items.Count(item => item.ItemType == RoleItemType.AvatarItem),
++        };
+     }
+ 
+     private async Task<bool> HasBoundAccountAsync(ulong uid) =>
+@@ -673,7 +713,8 @@ public sealed partial class ActivityManager(
+         IReadOnlyDictionary<(int TaskId, long PeriodStart), StoredTaskProcess> storedProcesses,
+         int trainerLevel,
+         long roleCreateTime,
+-        bool bindingAccount)
++        bool bindingAccount,
++        Func<pbFinishCondition, DateOnly[], int> measureState)
+     {
+         private const int BoundAccount = 1;
+         private const int NoBoundAccount = 0;
+@@ -693,7 +734,7 @@ public sealed partial class ActivityManager(
+                 .Select(pair => Math.Min(
+                     MeasureProcess(
+                         pair.Condition,
+-                        countedLoginDays.Length,
++                        countedLoginDays,
+                         BattleTasks.FindStoredProcess(storedProcesses, task.Task.TaskID, periodStartSeconds, pair.ConditionIndex)),
+                     pair.Condition.TargetProcess))
+                 .ToArray();
+@@ -732,17 +773,18 @@ public sealed partial class ActivityManager(
+                 reward is not null && IsAutoClaimed(task));
+         }
+ 
+-        private int MeasureProcess(pbFinishCondition condition, int loginDayCount, int storedProcess) =>
++        private int MeasureProcess(pbFinishCondition condition, DateOnly[] countedDays, int storedProcess) =>
+             (PB_ENUM_RES_CONDITION_ID)condition.ID switch
+             {
+-                PB_ENUM_RES_CONDITION_ID.PbResConditionIdEverydayLogin => loginDayCount,
++                PB_ENUM_RES_CONDITION_ID.PbResConditionIdEverydayLogin => countedDays.Length,
+                 PB_ENUM_RES_CONDITION_ID.PbResConditionTypeTrainerLevelReach => trainerLevel,
+                 PB_ENUM_RES_CONDITION_ID.PbResConditionIdAddResId => storedProcess,
+                 PB_ENUM_RES_CONDITION_ID.PbResConditionIdUseSpecPokemonWin => storedProcess,
+                 PB_ENUM_RES_CONDITION_ID.PbResConditionIdEnergeDraw => storedProcess,
+                 PB_ENUM_RES_CONDITION_ID.PbResConditionIdBindingAccount => bindingAccount ? BoundAccount : NoBoundAccount,
+                 _ when BattleTasks.IsActivityBattleCondition(condition) => storedProcess,
+-                _ when ActivityClientActions.IsClientAction(condition) => storedProcess,
++                _ when ActivityClientActions.IsClientAction(condition) || EventMissionGoals.IsAction(condition) => storedProcess,
++                _ when EventMissionGoals.IsState(condition) => measureState(condition, countedDays),
+                 _ => UntrackedProcess,
+             };
+ 
+@@ -766,7 +808,9 @@ public sealed partial class ActivityManager(
+             || condition.ID == (int)PB_ENUM_RES_CONDITION_ID.PbResConditionIdEnergeDraw
+             || IsBindingAccount(condition)
+             || BattleTasks.IsActivityBattleCondition(condition)
+-            || ActivityClientActions.IsClientAction(condition);
++            || ActivityClientActions.IsClientAction(condition)
++            || EventMissionGoals.IsAction(condition)
++            || EventMissionGoals.IsState(condition);
+ 
+         private static bool IsEverydayLogin(pbFinishCondition condition) =>
+             condition.ID == (int)PB_ENUM_RES_CONDITION_ID.PbResConditionIdEverydayLogin;
 diff --git a/src/SpiritUnite.Core/Game/Activity/ActivityRewardNotices.cs b/src/SpiritUnite.Core/Game/Activity/ActivityRewardNotices.cs
 --- a/src/SpiritUnite.Core/Game/Activity/ActivityRewardNotices.cs
 +++ b/src/SpiritUnite.Core/Game/Activity/ActivityRewardNotices.cs
@@ -922,6 +1286,64 @@ diff --git a/src/SpiritUnite.Core/Game/Activity/ActivitySchedule.cs b/src/Spirit
      }
  }
  
+diff --git a/src/SpiritUnite.Core/Game/Activity/ActivitySettlement.cs b/src/SpiritUnite.Core/Game/Activity/ActivitySettlement.cs
+--- a/src/SpiritUnite.Core/Game/Activity/ActivitySettlement.cs
++++ b/src/SpiritUnite.Core/Game/Activity/ActivitySettlement.cs
+@@ -137,6 +137,7 @@ public sealed partial class ActivityManager
+ 
+     private static bool IsSettlementStoredCondition(pbFinishCondition condition) =>
+         BattleTasks.IsActivityBattleCondition(condition) || ActivityClientActions.IsClientAction(condition)
++        || EventMissionGoals.IsAction(condition)
+         || condition.ID == (int)PB_ENUM_RES_CONDITION_ID.PbResConditionIdAddResId
+         || condition.ID == (int)PB_ENUM_RES_CONDITION_ID.PbResConditionIdUseSpecPokemonWin;
+ 
+diff --git a/src/SpiritUnite.Core/Game/Activity/EventBattleRecorder.cs b/src/SpiritUnite.Core/Game/Activity/EventBattleRecorder.cs
+--- a/src/SpiritUnite.Core/Game/Activity/EventBattleRecorder.cs
++++ b/src/SpiritUnite.Core/Game/Activity/EventBattleRecorder.cs
+@@ -3,11 +3,26 @@ using SpiritUnite.Databin;
+ using SpiritUnite.Game.RallyChallenge;
+ using SpiritUnite.Game.Role;
+ using SpiritUnite.Packets;
++using SpiritUnite.Packets.Handlers.Activity;
+ 
+ namespace SpiritUnite.Game.Activity;
+ 
+-public sealed class EventBattleRecorder(GameData gameData, RallyChallengeManager rallyChallenge, AllPkmChallengeManager allPkmChallenge)
++public sealed class EventBattleRecorder(GameData gameData, RallyChallengeManager rallyChallenge, AllPkmChallengeManager allPkmChallenge, MiniGames miniGames)
+ {
++    /// <summary>Lets the old events' mini-games know of a finished battle.</summary>
++    public async Task<bool> HasTeamUpBonusAsync(ulong uid) => await ChallengeHandlers.TeamUpUsedAsync(miniGames, uid) < ChallengeHandlers.TeamUpTimes(gameData);
++
++    public async Task<GamePacket[]> CountForMiniGamesAsync(LMNRoleInfo role, bool won, int pokemonId, bool ranked)
++    {
++        if (ranked)
++        {
++            await ChallengeHandlers.CountTeamUpAsync(miniGames, gameData, role.GameUlongUID);
++        }
++
++        await MiniGameHandlers.CountBattleAsync(miniGames, role.GameUlongUID);
++        return await AdventureHandlers.CountBattleAsync(miniGames, gameData, role.GameUlongUID, won, pokemonId);
++    }
++
+     public async Task<EventBattleSettlementPlan> PrepareSettlementAsync(LMNRoleInfo role, bool won, int mapId, int pokemonId, DateTimeOffset now) => new(
+         RallyChallengeManager.IsChallengeBattle(gameData.SceneMap.Find(mapId)) ? await rallyChallenge.PrepareSettlementAsync(role.GameUlongUID, won, now) : null,
+         await allPkmChallenge.PrepareSettlementAsync(role, won, pokemonId, now));
+diff --git a/src/SpiritUnite.Core/Game/Bag/BagManager.cs b/src/SpiritUnite.Core/Game/Bag/BagManager.cs
+--- a/src/SpiritUnite.Core/Game/Bag/BagManager.cs
++++ b/src/SpiritUnite.Core/Game/Bag/BagManager.cs
+@@ -759,6 +759,12 @@ public sealed class BagManager(GameData gameData, BagRepository repository, Time
+         }
+     }
+ 
++    /// <summary>Opens a random box once: one roll in each of its packs.</summary>
++    public (int ResID, int ResNum)[] RollDrop(int dropID) =>
++    [
++        .. FindDropPackIDs(dropID).Select(FindDropPackEntries).Where(IsRollable).Select(RollDropPack).Select(drop => (drop.ResID, drop.ResCnt)),
++    ];
++
+     private List<int> FindDropPackIDs(int dropID)
+     {
+         var dropPackIDs = new List<int>();
 diff --git a/src/SpiritUnite.Core/Game/BattlePass/BattlePassActivities.cs b/src/SpiritUnite.Core/Game/BattlePass/BattlePassActivities.cs
 --- a/src/SpiritUnite.Core/Game/BattlePass/BattlePassActivities.cs
 +++ b/src/SpiritUnite.Core/Game/BattlePass/BattlePassActivities.cs
@@ -1595,7 +2017,20 @@ diff --git a/src/SpiritUnite.Core/Game/Ranked/RankedLadder.cs b/src/SpiritUnite.
 diff --git a/src/SpiritUnite.Core/Game/Ranked/RankedManager.cs b/src/SpiritUnite.Core/Game/Ranked/RankedManager.cs
 --- a/src/SpiritUnite.Core/Game/Ranked/RankedManager.cs
 +++ b/src/SpiritUnite.Core/Game/Ranked/RankedManager.cs
-@@ -618,7 +618,7 @@ public sealed class RankedManager
+@@ -46,7 +46,11 @@ public sealed record RankedBattle(
+     IReadOnlyList<pbCOMDT_SETTLE_MEDAlPOINT_INFO> Medals,
+     PB_ENUM_ENM_HANGUP_TYPE HangUpType = PB_ENUM_ENM_HANGUP_TYPE.PbEnmHangupTypeNone,
+     int HangUpReduceRatio = 0,
+-    int PartnerCompensationRatio = 0);
++    int PartnerCompensationRatio = 0)
++{
++    /// <summary>Team Up & Rank Up: more points today.</summary>
++    public bool TeamUpBonus { get; init; }
++}
+ 
+ public sealed record RankedSettlement(pbCOMDT_CATCH_SETTLE_RESULT CatchSettleResult, pbSCRankedMatchInfoNtf InfoNtf);
+ 
+@@ -618,7 +622,7 @@ public sealed class RankedManager
  
      public int CurrentMapId(long now) =>
          gameData.RankedMatchMapOpenTime.Rows
@@ -1604,6 +2039,31 @@ diff --git a/src/SpiritUnite.Core/Game/Ranked/RankedManager.cs b/src/SpiritUnite
              .Select(row => row.MapID)
              .FirstOrDefault(gameData.GetGlobalIntData(PB_ENUM_RES_RESGLOBAL.PbResglobalRankedMatchDefaultMap));
  
+@@ -795,7 +799,15 @@ public sealed class RankedManager
+         var partnerCompensationPoint = battle.HangUpType == PB_ENUM_ENM_HANGUP_TYPE.PbEnmHangupTypeNone
+             ? ticket * battle.PartnerCompensationRatio / RatioBase
+             : 0;
+-        var move = ladder.Move(old, battleAddSumPoint + partnerCompensationPoint);
++        var teamUpPoint = battle.TeamUpBonus
++            ? gameData.GetGlobalIntData(big switch
++            {
++                <= 1 => PB_ENUM_RES_RESGLOBAL.PbResglobalPlayTogetherActiviPointBeginner,
++                2 => PB_ENUM_RES_RESGLOBAL.PbResglobalPlayTogetherActiviPointElite,
++                _ => PB_ENUM_RES_RESGLOBAL.PbResglobalPlayTogetherActiviPointExpert,
++            })
++            : 0;
++        var move = ladder.Move(old, battleAddSumPoint + partnerCompensationPoint + teamUpPoint);
+         var entryFallProtect = season.Entry is { } entry && ladder.Move(entry.Before, -entry.TicketConsume).DivisionFallProtect;
+         var record = Advance(season, move.Position, battle.Won);
+         var settlement = new RankedSettlement(
+@@ -814,6 +826,7 @@ public sealed class RankedManager
+                     HangUpPercent = NotHungUpPercent - battle.HangUpReduceRatio * HangUpPercentPerRatioPoint,
+                     HangUpType = (int)battle.HangUpType,
+                     PartnerCompensationPoint = partnerCompensationPoint,
++                    SpecialActivityPoint = teamUpPoint,
+                     MedalPointList = new pbCOMDT_SETTLE_MEDAlPOINT_LIST { MedalList = { medals.Select(medal => medal.Clone()) } },
+                 },
+             },
 diff --git a/src/SpiritUnite.Core/Game/Ranked/RankedMatch.cs b/src/SpiritUnite.Core/Game/Ranked/RankedMatch.cs
 --- a/src/SpiritUnite.Core/Game/Ranked/RankedMatch.cs
 +++ b/src/SpiritUnite.Core/Game/Ranked/RankedMatch.cs
@@ -1662,7 +2122,15 @@ diff --git a/src/SpiritUnite.Core/Game/Role/LMNRoleInfo.cs b/src/SpiritUnite.Cor
 diff --git a/src/SpiritUnite.Core/Game/Room/RoomManager.cs b/src/SpiritUnite.Core/Game/Room/RoomManager.cs
 --- a/src/SpiritUnite.Core/Game/Room/RoomManager.cs
 +++ b/src/SpiritUnite.Core/Game/Room/RoomManager.cs
-@@ -204,9 +204,9 @@ public sealed class RoomManager(
+@@ -78,6 +78,7 @@ public sealed class RoomManager(
+     private const int RightCampTeamFlag = PartyTeamFlag + 1;
+     private const int NoTeamFlag = 0;
+     private const int CompetitionSubMode = (int)PB_ENUM_RES_MATCHMAPSUBMODE.PbMatchMapSubModeCompetition;
++    private const int CupSearchSec = 10;
+     private const int OnlineCompetitionSubMode = (int)PB_ENUM_RES_MATCHMAPSUBMODE.PbMatchMapSubModeOnlineCompetition;
+     private const PB_ENUM_RES_ERROR_CODE TenGamesRoomChangeRefused = PB_ENUM_RES_ERROR_CODE.PbErrRoomCompetitionToOtherSubMode;
+     private const int TimestampArgType = 2;
+@@ -204,9 +205,9 @@ public sealed class RoomManager(
              roomsById[room.RoomID] = room;
              roomsByShowId[room.RoomShowId] = room;
              roomsByUid[uid] = room;
@@ -1674,7 +2142,7 @@ diff --git a/src/SpiritUnite.Core/Game/Room/RoomManager.cs b/src/SpiritUnite.Cor
          }
      }
  
-@@ -300,9 +300,9 @@ public sealed class RoomManager(
+@@ -300,9 +301,9 @@ public sealed class RoomManager(
              roomsByShowId[room.RoomShowId] = room;
              roomsByUid[uid] = room;
              plan.SettleRoom = room;
@@ -1686,7 +2154,7 @@ diff --git a/src/SpiritUnite.Core/Game/Room/RoomManager.cs b/src/SpiritUnite.Cor
          }
      }
  
-@@ -568,10 +568,12 @@ public sealed class RoomManager(
+@@ -568,10 +569,12 @@ public sealed class RoomManager(
              }
  
              ApplyMap(room, scene);
@@ -1700,7 +2168,18 @@ diff --git a/src/SpiritUnite.Core/Game/Room/RoomManager.cs b/src/SpiritUnite.Cor
          }
      }
  
-@@ -1526,6 +1528,38 @@ public sealed class RoomManager(
+@@ -1397,7 +1400,9 @@ public sealed class RoomManager(
+ 
+     private TimeSpan SearchDelayOf(MatchRoom room, bool isWarmBattle) =>
+         isWarmBattle ? warmBattles.PickSuccDelay(room.Members.Count)
+-        : TimeSpan.FromSeconds(CpuMatch.IsCpuMatch(room) ? Options.ManMachineSearchSec : Matching.BotFillSearchSec);
++        : TimeSpan.FromSeconds(CpuMatch.IsCpuMatch(room) ? Options.ManMachineSearchSec
++            : room.TenGamesTeamInfo is not null ? Math.Min(CupSearchSec, Matching.BotFillSearchSec)   // time for a friend's team to start as well
++            : Matching.BotFillSearchSec);
+ 
+     private int ConfirmTimeoutOf(MatchRoom room) => MatchConfirmTimeout.Of(gameData, room.MapSubMode);
+ 
+@@ -1526,6 +1531,38 @@ public sealed class RoomManager(
          outcome.PushAll(MemberUids(room), PB_ENUM_CS_MSGID_DEF.PbScidRoomChgNtf, RoomNotices.RoomTypeChg(room));
      }
  
@@ -1739,7 +2218,7 @@ diff --git a/src/SpiritUnite.Core/Game/Room/RoomManager.cs b/src/SpiritUnite.Cor
      private static PB_ENUM_COM_ROOM_TYPE RoomTypeOf(int mapSubMode) =>
          mapSubMode is (int)PB_ENUM_RES_MATCHMAPSUBMODE.PbMatchMapSubModeFriendly or CompetitionSubMode
              ? PB_ENUM_COM_ROOM_TYPE.PbComRoomTypeNormal
-@@ -1559,6 +1593,9 @@ public sealed class RoomManager(
+@@ -1559,6 +1596,9 @@ public sealed class RoomManager(
              ConfirmTimeoutOf(lead),
              succTimeStamp,
              IsRanked(lead) ? ranked.TeamMMRScore : Options.TeamMMRScore,
@@ -1810,17 +2289,36 @@ diff --git a/src/SpiritUnite.Core/Game/Settings/SettingsManager.cs b/src/SpiritU
 diff --git a/src/SpiritUnite.Core/Game/Tasks/BattleTasks.cs b/src/SpiritUnite.Core/Game/Tasks/BattleTasks.cs
 --- a/src/SpiritUnite.Core/Game/Tasks/BattleTasks.cs
 +++ b/src/SpiritUnite.Core/Game/Tasks/BattleTasks.cs
-@@ -126,6 +126,9 @@ public static class BattleTasks
+@@ -27,6 +27,7 @@ public sealed record BattleTaskEvent(
+     public int Score { get; init; }
+     public int UltimateSkillCnt { get; init; }
+     public IReadOnlyList<BattleReportCondition> ReportConditions { get; init; } = [];
++    public BattleTaskDetails Details { get; init; } = new();
+ }
+ 
+ public sealed record StoredTaskProcess(int TaskId, long PeriodStart, int TaskProcess, long CompleteTime)
+@@ -108,7 +109,7 @@ public static class BattleTasks
+         BattleConditions.Contains((PB_ENUM_RES_CONDITION_ID)condition.ID) && !IsLimitedToOtherGames(condition);
+ 
+     public static bool IsActivityBattleCondition(pbFinishCondition condition) =>
+-        IsBattleCondition(condition) || IsStatisticCondition(condition);
++        IsBattleCondition(condition) || IsStatisticCondition(condition) || EventMissionGoals.IsBattle(condition);
+ 
+     private static bool IsStatisticCondition(pbFinishCondition condition) =>
+         StatisticConditions.Contains((PB_ENUM_RES_CONDITION_ID)condition.ID)
+@@ -126,6 +127,11 @@ public static class BattleTasks
              _ => null,
          };
  
 +    public static int? MeasureActivityBattle(GameData gameData, pbFinishCondition condition, BattleTaskEvent battle) =>
-+        MeasureBattle(gameData, condition, battle) ?? MeasureStatistic(condition, battle);
++        IsBattleCondition(condition) ? MeasureBattle(gameData, condition, battle)
++        : IsStatisticCondition(condition) ? MeasureStatistic(condition, battle)
++        : EventMissionGoals.Measure(gameData, condition, battle);
 +
      private static int? PositiveOrNone(int value) => value > 0 ? value : null;
  
      public static int? MeasureBattle(GameData gameData, pbFinishCondition condition, BattleTaskEvent battle) => !IsBattleCondition(condition)
-@@ -184,7 +187,7 @@ public static class BattleTasks
+@@ -184,7 +190,7 @@ public static class BattleTasks
          task.FinishCondition
              .Select((condition, conditionIndex) => (Condition: condition, ConditionIndex: conditionIndex))
              .Where(pair => pair.Condition.ID != NoCondition)
@@ -1829,6 +2327,85 @@ diff --git a/src/SpiritUnite.Core/Game/Tasks/BattleTasks.cs b/src/SpiritUnite.Co
                  ? new TaskProcessIncrement(
                      task.TaskID,
                      periodStart,
+@@ -202,7 +208,7 @@ public static class BattleTasks
+             .ToHashSet();
+ 
+     private static int? CountedValueOf(pbFinishCondition condition, BattleTaskEvent battle) =>
+-        condition.ID == (int)PB_ENUM_RES_CONDITION_ID.PbResConditionIdUseDiffEeive ? battle.PokemonID : null;
++        condition.ID == (int)PB_ENUM_RES_CONDITION_ID.PbResConditionIdUseDiffEeive ? battle.PokemonID : EventMissionGoals.CountedValue(condition, battle);
+ 
+     private static bool IsCampOfDistinctListedPokemon(pbFinishCondition condition, BattleTaskEvent battle) =>
+         battle.CampPokemonIDs.Count > 0
+diff --git a/src/SpiritUnite.Core/Game/TenGames/TenGamesManager.cs b/src/SpiritUnite.Core/Game/TenGames/TenGamesManager.cs
+--- a/src/SpiritUnite.Core/Game/TenGames/TenGamesManager.cs
++++ b/src/SpiritUnite.Core/Game/TenGames/TenGamesManager.cs
+@@ -24,7 +24,6 @@ public sealed class TenGamesManager(
+     TenGamesSchedule schedule,
+     TenGamesTeamInfoBuilder builder,
+     RoleInfoStore roles,
+-    AccountManager accounts,
+     MailManager mail,
+     GameData gameData,
+     LobbyRoles lobbyRoles,
+@@ -742,7 +741,8 @@ public sealed class TenGamesManager(
+         var now = Now();
+         foreach (var gamesId in await repository.GetJoinedGamesIdsAsync())
+         {
+-            if (schedule.Find(gamesId) is { } game && game.StatusAt(now).State != TenGamesState.Ended)
++            // a cup from before the calendar went round (it has not even opened yet) is over, too
++            if (schedule.Find(gamesId) is { } game && now >= game.RegisterOpenTime && game.StatusAt(now).State != TenGamesState.Ended)
+             {
+                 continue;
+             }
+@@ -892,8 +892,8 @@ public sealed class TenGamesManager(
+         return (await repository.GetInvitesAsync(uid)).Count(invite => invite.InvitedTime >= lastRead);
+     }
+ 
+-    private async Task<bool> IsPTCSAsync(ulong uid) =>
+-        (await accounts.FindBoundChannelsAsync(uid)).Contains(LoginPlatform.POKEMON);
++    // cups asked for a linked Pokemon Trainer Club account; accounts here only exist on this PC, so every one may play
++    private static Task<bool> IsPTCSAsync(ulong uid) => Task.FromResult(uid != 0);
+ 
+     private async Task PushTeamChangeToFriendsAsync(ulong uid, ulong teamID)
+     {
+diff --git a/src/SpiritUnite.Core/Game/TenGames/TenGamesSchedule.cs b/src/SpiritUnite.Core/Game/TenGames/TenGamesSchedule.cs
+--- a/src/SpiritUnite.Core/Game/TenGames/TenGamesSchedule.cs
++++ b/src/SpiritUnite.Core/Game/TenGames/TenGamesSchedule.cs
+@@ -20,26 +20,21 @@ public sealed record TenGamesStatus(TenGamesState State, long EndTime);
+ 
+ public sealed class TenGamesGame
+ {
+-    private const long NoConfigTime = 0;
+     private const int NoMemberCount = 0;
++    private const long LoopEnd = 20250216210000;
+ 
+     public TenGamesGame(pbTenGames row)
+     {
+         Row = row;
+         DisplayTime = UTCTimeUtil.CfgTime2ServerUnixTime(row.DisplayDate);
+         HideTime = UTCTimeUtil.CfgTime2ServerUnixTime(row.HideDate);
+-        RegisterOpenTime = UTCTimeUtil.CfgTime2ServerUnixTime(row.OpenDate);
+-        RegisterCloseTime = UTCTimeUtil.CfgTime2ServerUnixTime(row.CloseDate);
+-        SettleEndTime = UTCTimeUtil.CfgTime2ServerUnixTime(row.SettleEndTime);
+-        Windows =
+-        [
+-            .. row.OpenGameTime.Zip(row.CloseGameTime)
+-                .Where(pair => pair.First != NoConfigTime && pair.Second != NoConfigTime)
+-                .Select(pair => new TenGamesWindow(
+-                    UTCTimeUtil.CfgTime2ServerUnixTime(pair.First),
+-                    UTCTimeUtil.CfgTime2ServerUnixTime(pair.Second)))
+-                .OrderBy(window => window.OpenTime),
+-        ];
++        // The official cups were open for two hours in a month. Here each one can be entered and played for as long as it is listed;
++        // the last ones before the calendar goes round (see SeasonClock) end three hours early. The game's copy of these dates
++        // gets the same change in engine/runtime/unite_lua.h.
++        var close = row.DisplayDate < LoopEnd && row.HideDate > LoopEnd ? LoopEnd : row.HideDate;
++        RegisterOpenTime = DisplayTime;
++        RegisterCloseTime = SettleEndTime = UTCTimeUtil.CfgTime2ServerUnixTime(close);
++        Windows = [new TenGamesWindow(RegisterOpenTime, RegisterCloseTime)];
+         ApplyMemberCounts = [.. row.CanApplyMember.Where(count => count != NoMemberCount)];
+     }
+ 
 diff --git a/src/SpiritUnite.Core/Game/Video/VideoHistoryManager.cs b/src/SpiritUnite.Core/Game/Video/VideoHistoryManager.cs
 --- a/src/SpiritUnite.Core/Game/Video/VideoHistoryManager.cs
 +++ b/src/SpiritUnite.Core/Game/Video/VideoHistoryManager.cs
@@ -1895,6 +2472,44 @@ diff --git a/src/SpiritUnite.Core/Network/Lwip/LwipFlow.cs b/src/SpiritUnite.Cor
          }
          catch (ObjectDisposedException)
          {
+diff --git a/src/SpiritUnite.Core/Packets/PacketDispatcher.cs b/src/SpiritUnite.Core/Packets/PacketDispatcher.cs
+--- a/src/SpiritUnite.Core/Packets/PacketDispatcher.cs
++++ b/src/SpiritUnite.Core/Packets/PacketDispatcher.cs
+@@ -1,5 +1,6 @@
+ using System.Reflection;
+ using Microsoft.Extensions.DependencyInjection;
++using SpiritUnite.Game.Activity;
+ using SpiritUnite.Packets.Messages;
+ 
+ namespace SpiritUnite.Packets;
+@@ -21,10 +22,12 @@ public sealed class PacketHandlerAttribute(eNetEventServerType serverType, PB_EN
+ public sealed class PacketDispatcher
+ {
+     private readonly Dictionary<(eNetEventServerType, int), Func<GamePacket, Task<GamePacket[]>>> handlers;
++    private readonly EventMissionRecorder missions;
+ 
+-    private PacketDispatcher(Dictionary<(eNetEventServerType, int), Func<GamePacket, Task<GamePacket[]>>> handlers)
++    private PacketDispatcher(Dictionary<(eNetEventServerType, int), Func<GamePacket, Task<GamePacket[]>>> handlers, EventMissionRecorder missions)
+     {
+         this.handlers = handlers;
++        this.missions = missions;
+     }
+ 
+     public static PacketDispatcher Discover(Assembly assembly, IServiceProvider services)
+@@ -48,11 +51,11 @@ public sealed class PacketDispatcher
+             }
+         }
+ 
+-        return new PacketDispatcher(handlers);
++        return new PacketDispatcher(handlers, services.GetRequiredService<EventMissionRecorder>());
+     }
+ 
+     public async Task<GamePacket[]?> DispatchAsync(eNetEventServerType serverType, GamePacket request) =>
+-        handlers.TryGetValue((serverType, request.MsgID), out var handler) ? await handler(request) : null;
++        handlers.TryGetValue((serverType, request.MsgID), out var handler) ? await missions.AfterAsync(request, await handler(request)) : null;
+ 
+     private static void Register(
+         Dictionary<(eNetEventServerType, int), Func<GamePacket, Task<GamePacket[]>>> handlers,
 diff --git a/src/SpiritUnite.Core/Packets/Handlers/Activity/ActivityHandlers.cs b/src/SpiritUnite.Core/Packets/Handlers/Activity/ActivityHandlers.cs
 --- a/src/SpiritUnite.Core/Packets/Handlers/Activity/ActivityHandlers.cs
 +++ b/src/SpiritUnite.Core/Packets/Handlers/Activity/ActivityHandlers.cs
